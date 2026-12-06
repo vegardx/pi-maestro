@@ -80,10 +80,6 @@ function frameBorder(ch: string, theme: Theme): string {
 	return theme.fg("borderAccent", ch);
 }
 
-function askBadge(theme: Theme, label = "ASK"): string {
-	return theme.inverse(theme.fg("accent", theme.bold(` ${label} `)));
-}
-
 function boxLine(inner: string, innerWidth: number, theme: Theme): string {
 	const bar = frameBorder("│", theme);
 	return `${bar} ${padRight(inner, innerWidth)} ${bar}`;
@@ -96,14 +92,8 @@ function dividerLine(width: number, theme: Theme): string {
 	return `${left}${fill}${right}`;
 }
 
-function topBorder(
-	title: string,
-	width: number,
-	theme: Theme,
-	badgeLabel = "ASK",
-): string {
-	const badge = askBadge(theme, badgeLabel);
-	const prefix = `${frameBorder("╭─", theme)} ${badge} ${frameBorder("─", theme)}`;
+function topBorder(title: string, width: number, theme: Theme): string {
+	const prefix = frameBorder("╭─", theme);
 	const prefixWidth = visibleWidth(prefix);
 	const maxTitle = Math.max(0, width - prefixWidth - 4);
 	const clipped = maxTitle > 0 ? truncateToWidth(title, maxTitle) : "";
@@ -132,15 +122,14 @@ function renderTabStrip(state: AskState, theme: Theme): string {
 	const tabs: string[] = state.questions.map((q, index) => {
 		const active = index === state.tabIndex;
 		const answered = isQuestionAnswered(q, state.answers[q.id]);
-		const icon = answered ? "✓" : active ? "●" : " ";
-		const chip = `[${icon} ${truncateToWidth(q.header, 18)}]`;
+		const chip = `[${truncateToWidth(q.header, 18)}]`;
 		if (active) return theme.fg("accent", theme.bold(chip));
 		if (answered) return theme.fg("success", chip);
 		return theme.fg("dim", chip);
 	});
 	const confirmActive = isConfirmTab(state);
 	const ready = allQuestionsAnswered(state);
-	const confirmChip = `[${confirmActive ? "●" : ready ? "✓" : " "} Confirm]`;
+	const confirmChip = "[Confirm]";
 	tabs.push(
 		confirmActive
 			? theme.fg("accent", theme.bold(confirmChip))
@@ -160,7 +149,7 @@ function renderPreviewTabs(
 	question.options.forEach((opt, index) => {
 		if (opt.preview === undefined) return;
 		const active = index === activeOptionIndex;
-		const label = `[${active ? "●" : " "} ${index + 1}. ${truncateToWidth(opt.label, 24)}]`;
+		const label = `[${index + 1}. ${truncateToWidth(opt.label, 24)}]`;
 		chips.push(
 			active ? theme.fg("accent", theme.bold(label)) : theme.fg("dim", label),
 		);
@@ -284,11 +273,10 @@ export function createAskView(
 		bodyLines: readonly string[],
 		footer: string,
 		width: number,
-		badgeLabel = "ASK",
 	): string[] {
 		const innerWidth = Math.max(20, width - 4);
 		const bodyRows = normalBodyRows();
-		const out: string[] = [topBorder(title, width, theme, badgeLabel)];
+		const out: string[] = [topBorder(title, width, theme)];
 		for (let row = 0; row < bodyRows; row += 1) {
 			out.push(boxLine(bodyLines[row] ?? "", innerWidth, theme));
 		}
@@ -474,7 +462,6 @@ export function createAskView(
 				renderPreviewTabs(q, state.previewOptionIndex, theme),
 				width,
 				theme,
-				"ASK · PREVIEW",
 			),
 			boxLine(subtitle, innerWidth, theme),
 			dividerLine(width, theme),

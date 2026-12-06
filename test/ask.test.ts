@@ -306,7 +306,11 @@ describe("ask TUI view", () => {
 		for (const width of [60, 110]) {
 			const lines = view.render(width);
 			expect(lines.length).toBeGreaterThan(4);
-			expect(lines[0]).toContain("ASK");
+			expect(lines[0]).toContain("[Layout]");
+			expect(lines[0]).toContain("[Confirm]");
+			expect(lines[0]).not.toContain("ASK");
+			expect(lines[0]).not.toContain("●");
+			expect(lines[0]).not.toContain("✓");
 			for (const line of lines) {
 				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
 			}
@@ -323,9 +327,10 @@ describe("ask TUI view", () => {
 		expect(view.state().mode).toBe("preview-expanded");
 		expect(view.capturesViewportInput).toBe(true);
 		const expanded1 = view.render(100);
-		expect(expanded1[0]).toContain("ASK · PREVIEW");
-		expect(expanded1[0]).toContain("1. Side-by-side");
-		expect(expanded1[0]).toContain("2. Stacked");
+		expect(expanded1[0]).toContain("[1. Side-by-side]");
+		expect(expanded1[0]).toContain("[2. Stacked]");
+		expect(expanded1[0]).not.toContain("ASK");
+		expect(expanded1[0]).not.toContain("●");
 		expect(expanded1.join("\n")).toContain("h/l/←→/1-2 switch");
 		expect(expanded1.join("\n")).not.toContain("1-6 switch");
 		for (const line of expanded1) {

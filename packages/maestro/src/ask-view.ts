@@ -75,22 +75,56 @@ function renderMarkdownLines(
 	return [...md.render(safeWidth)];
 }
 
-function boxLine(inner: string, innerWidth: number, theme: Theme): string {
-	const border = (ch: string) => theme.fg("borderMuted", ch);
-	return `${border("│")} ${padRight(inner, innerWidth)} ${border("│")}`;
+function frameBorder(ch: string, theme: Theme): string {
+	return theme.fg("borderAccent", ch);
 }
 
-function topBorder(title: string, width: number, theme: Theme): string {
-	const border = (ch: string) => theme.fg("borderMuted", ch);
-	const maxTitle = Math.max(0, width - 6);
+function askBadge(theme: Theme, label = "ASK"): string {
+	return theme.inverse(theme.fg("accent", theme.bold(` ${label} `)));
+}
+
+function boxLine(inner: string, innerWidth: number, theme: Theme): string {
+	const bar = frameBorder("│", theme);
+	return `${bar} ${padRight(inner, innerWidth)} ${bar}`;
+}
+
+function dividerLine(width: number, theme: Theme): string {
+	const left = frameBorder("├", theme);
+	const right = frameBorder("┤", theme);
+	const fill = theme.fg("borderMuted", "─".repeat(Math.max(0, width - 2)));
+	return `${left}${fill}${right}`;
+}
+
+function topBorder(
+	title: string,
+	width: number,
+	theme: Theme,
+	badgeLabel = "ASK",
+): string {
+	const badge = askBadge(theme, badgeLabel);
+	const prefix = `${frameBorder("╭─", theme)} ${badge} ${frameBorder("─", theme)}`;
+	const prefixWidth = visibleWidth(prefix);
+	const maxTitle = Math.max(0, width - prefixWidth - 4);
 	const clipped = maxTitle > 0 ? truncateToWidth(title, maxTitle) : "";
 	const titleBlock = clipped ? ` ${clipped} ` : "";
-	const fillLen = Math.max(0, width - 3 - visibleWidth(titleBlock));
-	return `${border("╭─")}${titleBlock}${border(`${"─".repeat(fillLen)}╮`)}`;
+	const fillLen = Math.max(
+		0,
+		width - prefixWidth - visibleWidth(titleBlock) - 1,
+	);
+	return `${prefix}${titleBlock}${frameBorder(`${"─".repeat(fillLen)}╮`, theme)}`;
 }
 
 function bottomBorder(width: number, theme: Theme): string {
-	return theme.fg("borderMuted", `╰${"─".repeat(Math.max(0, width - 2))}╯`);
+	return frameBorder(`╰${"─".repeat(Math.max(0, width - 2))}╯`, theme);
+}
+
+function formatOrdinalRange(ordinals: readonly number[]): string {
+	if (ordinals.length === 0) return "";
+	if (ordinals.length === 1) return String(ordinals[0]);
+	const contiguous = ordinals.every(
+		(value, index) => index === 0 || value === (ordinals[index - 1] ?? 0) + 1,
+	);
+	return contiguous ? `${ordinals[0]}-${ordinals.at(-1)}` : ordinals.join("/");
 }
 
 function renderTabStrip(state: AskState, theme: Theme): string {
@@ -270,7 +304,12 @@ export function createAskView(
 				: row.isCustom
 					? theme.fg("muted", row.label)
 					: row.label;
-			lines.push(truncateToWidth(`${prefix}${labelText}${badge}`, width));
+			const rowLine = truncateToWidth(`${prefix}${labelText}${badge}`, width);
+			lines.push(
+				highlighted
+					? theme.bg("selectedBg", padRight(rowLine, width))
+					: rowLine,
+			);
 
 			const detail =
 				row.isCustom && draft?.customText
@@ -329,45 +368,71 @@ export function createAskView(
 		const innerWidth = Math.max(20, width - 4);
 		const opt = q.options[state.previewOptionIndex];
 		const termRows = tui.terminal?.rows ?? 24;
+		// Fixed viewport height so switching between options never shifts frame height.
 		const viewportRows = Math.max(10, termRows - 9);
-		const { lines: previewLines, maxScroll } = renderPreviewBox(
+		const rendered = renderMarkdownLines(
 			opt?.preview ?? "(no preview)",
 			innerWidth,
-			viewportRows,
+			theme,
 		);
+		const totalLines = rendered.length;
+		const maxScroll = Math.max(0, totalLines - viewportRows);
+		const offset = Math.min(state.previewScroll, maxScroll);
+		const slice = rendered
+			.slice(offset, offset + viewportRows)
+			.map((line) => truncateToWidth(line, innerWidth));
 		lastMaxPreviewScroll = maxScroll;
+
+		const previewOrdinals = q.options
+			.map((candidate, index) =>
+				candidate.preview !== undefined ? index + 1 : 0,
+			)
+			.filter((n) => n > 0);
+		const switchHint =
+			previewOrdinals.length > 1
+				? `←→/${formatOrdinalRange(previewOrdinals)} switch option`
+				: undefined;
+		const hints = [
+			"↑↓/PgUp/PgDn scroll",
+			...(switchHint ? [switchHint] : []),
+			"enter select",
+			"f/esc collapse",
+		].join(" · ");
+		const scrollLabel =
+			totalLines > viewportRows
+				? `lines ${offset + 1}–${Math.min(totalLines, offset + slice.length)}/${totalLines}`
+				: `${totalLines} ${totalLines === 1 ? "line" : "lines"}`;
+		const leftFooterWidth = Math.max(
+			10,
+			innerWidth - visibleWidth(scrollLabel) - 2,
+		);
+		const footerLine = `${padRight(theme.fg("dim", truncateToWidth(hints, leftFooterWidth)), leftFooterWidth)}  ${theme.fg("muted", scrollLabel)}`;
+
+		const subtitle = opt?.description
+			? theme.fg("muted", truncateToWidth(opt.description, innerWidth))
+			: theme.fg(
+					"muted",
+					truncateToWidth(
+						`Option ${state.previewOptionIndex + 1}: ${opt?.label ?? ""}`,
+						innerWidth,
+					),
+				);
 
 		const out: string[] = [
 			topBorder(
 				renderPreviewTabs(q, state.previewOptionIndex, theme),
 				width,
 				theme,
+				"ASK · PREVIEW",
 			),
+			boxLine(subtitle, innerWidth, theme),
+			dividerLine(width, theme),
 		];
-		if (opt?.description) {
-			out.push(
-				boxLine(
-					theme.fg("muted", truncateToWidth(opt.description, innerWidth)),
-					innerWidth,
-					theme,
-				),
-			);
-			out.push(boxLine("", innerWidth, theme));
+		for (let row = 0; row < viewportRows; row += 1) {
+			out.push(boxLine(slice[row] ?? "", innerWidth, theme));
 		}
-		for (const line of previewLines) {
-			out.push(boxLine(line, innerWidth, theme));
-		}
-		out.push(boxLine("", innerWidth, theme));
-		out.push(
-			boxLine(
-				theme.fg(
-					"dim",
-					"↑↓/PgUp/PgDn scroll · ←→/1-6 switch option · enter select · f/esc collapse",
-				),
-				innerWidth,
-				theme,
-			),
-		);
+		out.push(dividerLine(width, theme));
+		out.push(boxLine(footerLine, innerWidth, theme));
 		out.push(bottomBorder(width, theme));
 		return out;
 	}
@@ -416,7 +481,7 @@ export function createAskView(
 			out.push(boxLine(line, innerWidth, theme));
 		}
 		out.push(boxLine(theme.fg("dim", hint), innerWidth, theme));
-		out.push(boxLine("", innerWidth, theme));
+		out.push(dividerLine(width, theme));
 		out.push(boxLine(theme.fg("dim", footer), innerWidth, theme));
 		out.push(bottomBorder(width, theme));
 		return out;
@@ -483,11 +548,27 @@ export function createAskView(
 			? "[Confirm & send]"
 			: "[Answer remaining questions]";
 		const editLabel = "[Go back to edit]";
-		const row0 = `${cursor === 0 ? theme.fg("accent", "❯") : " "} ${cursor === 0 ? theme.fg("accent", theme.bold(confirmLabel)) : confirmLabel}`;
-		const row1 = `${cursor === 1 ? theme.fg("accent", "❯") : " "} ${cursor === 1 ? theme.fg("accent", theme.bold(editLabel)) : editLabel}`;
-		out.push(boxLine(row0, innerWidth, theme));
-		out.push(boxLine(row1, innerWidth, theme));
-		out.push(boxLine("", innerWidth, theme));
+		const row0Raw = `${cursor === 0 ? theme.fg("accent", "❯") : " "} ${cursor === 0 ? theme.fg("accent", theme.bold(confirmLabel)) : confirmLabel}`;
+		const row1Raw = `${cursor === 1 ? theme.fg("accent", "❯") : " "} ${cursor === 1 ? theme.fg("accent", theme.bold(editLabel)) : editLabel}`;
+		out.push(
+			boxLine(
+				cursor === 0
+					? theme.bg("selectedBg", padRight(row0Raw, innerWidth))
+					: row0Raw,
+				innerWidth,
+				theme,
+			),
+		);
+		out.push(
+			boxLine(
+				cursor === 1
+					? theme.bg("selectedBg", padRight(row1Raw, innerWidth))
+					: row1Raw,
+				innerWidth,
+				theme,
+			),
+		);
+		out.push(dividerLine(width, theme));
 		out.push(
 			boxLine(
 				theme.fg(
@@ -523,7 +604,7 @@ export function createAskView(
 				? draft.customText
 				: theme.fg("dim", "(empty — press enter to type)");
 			out.push(boxLine(`Answer: ${currentText}`, innerWidth, theme));
-			out.push(boxLine("", innerWidth, theme));
+			out.push(dividerLine(width, theme));
 			out.push(
 				boxLine(
 					theme.fg(
@@ -587,10 +668,15 @@ export function createAskView(
 			}
 		}
 
-		out.push(boxLine("", innerWidth, theme));
+		out.push(dividerLine(width, theme));
+		const rowCount = rowsForQuestion(q).length;
+		const pickHint =
+			q.kind === "multi"
+				? `space/1-${rowCount} toggle · enter next`
+				: `1-${rowCount}/enter select`;
 		const hints = [
 			"↑↓ move",
-			q.kind === "multi" ? "space toggle · enter next" : "1-6/enter select",
+			pickHint,
 			"n note",
 			...(q.hasPreviews ? ["f fullscreen preview"] : []),
 			"d discuss",

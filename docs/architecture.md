@@ -55,7 +55,7 @@ of which stops before the push.
 | Delegated model execution in a sandbox | standalone `@vegardx/pi-subagent` |
 | Workflow runs, scheduling, and receipts | standalone `@vegardx/pi-workflow` |
 | Web research tools | unavailable until the owned web extension |
-| Structured model-authored questions | `@juicesharp/rpiv-ask-user-question` |
+| Structured model-authored questions (`ask`) | pi-maestro (`ask-extension.ts`) |
 | Prompt assistance and compaction | local pi-maestro extensions |
 
 The split is an authority split, not a layering preference. pi-workflow's own

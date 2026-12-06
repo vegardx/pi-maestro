@@ -197,8 +197,9 @@ named. The dialog tables, with a column for each of the two, are in the
 
 ## Questions and delegation
 
-- `ask_user_question` is provided by
-  `@juicesharp/rpiv-ask-user-question`.
+- `ask` is provided by pi-maestro (`packages/maestro/src/ask-extension.ts`) for
+  structured clarifications, previews, free-text input, and pushing back to
+  discuss instead.
 - `subagent` is provided independently by `@vegardx/pi-subagent`.
 - `plan_ship_dialog` is this seat's, and it is offered only while a run of this
   session is parked at a ship decision. It opens the dialog and decides nothing:

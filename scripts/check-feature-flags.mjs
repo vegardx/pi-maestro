@@ -24,8 +24,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EXTENSION_PACKAGES = [
 	{
-		name: "ask-user-question",
-		entry: "packages/maestro/src/rpiv-ask-extension.ts",
+		name: "ask",
+		entry: "packages/maestro/src/ask-extension.ts",
 	},
 	"prompt-assist",
 	"smart-compact",

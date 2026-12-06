@@ -441,10 +441,10 @@ export function createAskView(
 			.filter((n) => n > 0);
 		const switchHint =
 			previewOrdinals.length > 1
-				? `←→/${formatOrdinalRange(previewOrdinals)} switch option`
+				? `h/l/←→/${formatOrdinalRange(previewOrdinals)} switch`
 				: undefined;
 		const hints = [
-			"↑↓/PgUp/PgDn scroll",
+			"j/k/↑↓/PgUp/PgDn scroll",
 			...(switchHint ? [switchHint] : []),
 			"enter select",
 			"f/esc collapse",
@@ -775,6 +775,12 @@ export function createAskView(
 			isFocused = value;
 			syncEditorFocus();
 		},
+		// Let PgUp/PgDn/Ctrl+U/Ctrl+D scroll the fullscreen preview instead of
+		// Pi's alt-screen transcript, while leaving normal mode free to scroll
+		// the session transcript above.
+		get capturesViewportInput(): boolean {
+			return state.mode === "preview-expanded";
+		},
 		state: () => state,
 		invalidate,
 		render(width: number): string[] {
@@ -898,11 +904,19 @@ export function createAskView(
 				dispatch({ type: "toggle-preview-expanded" });
 				return;
 			}
-			if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) {
+			if (
+				matchesKey(data, Key.tab) ||
+				matchesKey(data, Key.right) ||
+				data === "l"
+			) {
 				dispatch({ type: "switch-tab", delta: 1 });
 				return;
 			}
-			if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left)) {
+			if (
+				matchesKey(data, Key.shift("tab")) ||
+				matchesKey(data, Key.left) ||
+				data === "h"
+			) {
 				dispatch({ type: "switch-tab", delta: -1 });
 				return;
 			}

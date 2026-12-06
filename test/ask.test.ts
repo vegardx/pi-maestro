@@ -315,15 +315,19 @@ describe("ask TUI view", () => {
 		expect(view.render(110).join("\n")).toContain("1-3/enter select");
 		expect(view.render(110).join("\n")).not.toContain("1-6/enter select");
 
+		// Normal mode lets Pi's transcript handle PgUp/PgDn; fullscreen preview captures them.
+		expect(view.capturesViewportInput).toBe(false);
+
 		// Expand preview (`f`) -> renders option tabs across top at 100% width with dynamic range (1-2).
 		view.handleInput?.("f");
 		expect(view.state().mode).toBe("preview-expanded");
+		expect(view.capturesViewportInput).toBe(true);
 		const expanded1 = view.render(100);
 		expect(expanded1[0]).toContain("ASK · PREVIEW");
 		expect(expanded1[0]).toContain("1. Side-by-side");
 		expect(expanded1[0]).toContain("2. Stacked");
-		expect(expanded1.join("\n")).toContain("←→/1-2 switch option");
-		expect(expanded1.join("\n")).not.toContain("1-6 switch option");
+		expect(expanded1.join("\n")).toContain("h/l/←→/1-2 switch");
+		expect(expanded1.join("\n")).not.toContain("1-6 switch");
 		for (const line of expanded1) {
 			expect(visibleWidth(line)).toBeLessThanOrEqual(100);
 		}

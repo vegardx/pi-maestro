@@ -306,20 +306,32 @@ describe("ask TUI view", () => {
 		for (const width of [60, 110]) {
 			const lines = view.render(width);
 			expect(lines.length).toBeGreaterThan(4);
+			expect(lines[0]).toContain("ASK");
 			for (const line of lines) {
 				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
 			}
 		}
+		// Question hint reflects the exact row count (2 options + Type something… = 1-3).
+		expect(view.render(110).join("\n")).toContain("1-3/enter select");
+		expect(view.render(110).join("\n")).not.toContain("1-6/enter select");
 
-		// Expand preview (`f`) -> renders option tabs across top at 100% width.
+		// Expand preview (`f`) -> renders option tabs across top at 100% width with dynamic range (1-2).
 		view.handleInput?.("f");
 		expect(view.state().mode).toBe("preview-expanded");
-		const expanded = view.render(100);
-		expect(expanded[0]).toContain("1. Side-by-side");
-		expect(expanded[0]).toContain("2. Stacked");
-		for (const line of expanded) {
+		const expanded1 = view.render(100);
+		expect(expanded1[0]).toContain("ASK · PREVIEW");
+		expect(expanded1[0]).toContain("1. Side-by-side");
+		expect(expanded1[0]).toContain("2. Stacked");
+		expect(expanded1.join("\n")).toContain("←→/1-2 switch option");
+		expect(expanded1.join("\n")).not.toContain("1-6 switch option");
+		for (const line of expanded1) {
 			expect(visibleWidth(line)).toBeLessThanOrEqual(100);
 		}
+
+		// Switching to Option 2 (shorter preview) preserves the EXACT same height (no vertical jitter).
+		view.handleInput?.("l");
+		const expanded2 = view.render(100);
+		expect(expanded2).toHaveLength(expanded1.length);
 
 		// Collapse (`f`), open discuss (`d`), verify full-width editor view.
 		view.handleInput?.("f");

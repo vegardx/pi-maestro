@@ -70,6 +70,7 @@ import {
 	registerModelAdmissionFor,
 	registerSessionModelFor,
 } from "./subagent-provider.js";
+import { registerDynamicSourceAdmissionFor } from "./workflow-admission-provider.js";
 import {
 	acquireWorkflowClient,
 	acquireWorkflowClientOrWarn,
@@ -949,6 +950,7 @@ export default defineExtension(
 		 * `undefined` here means the pin is refused rather than trusted.
 		 */
 		let live: ExtensionContext | undefined;
+		let latestUserPrompt: string | undefined;
 		/**
 		 * The context `session_start` handed over, kept until the next one.
 		 *
@@ -1054,6 +1056,18 @@ export default defineExtension(
 					"warning",
 				);
 			});
+		const dynamicAdmission = registerDynamicSourceAdmissionFor(pi.events, {
+			mode: entry.currentMode,
+			context: () => live ?? started,
+			userPrompt: () => latestUserPrompt,
+		});
+		if ("problem" in dynamicAdmission)
+			pi.on("session_start", (_event, ctx) => {
+				ctx.ui.notify(
+					`The seat's dynamic workflow admission provider was not registered: ${dynamicAdmission.problem}.`,
+					"warning",
+				);
+			});
 		// Settings an untrusted project carries are not read — the plan-mode Bash
 		// ceiling included — and saying so once is what keeps a configured repo
 		// from looking like a broken one.
@@ -1070,8 +1084,21 @@ export default defineExtension(
 					"warning",
 				);
 		});
-		pi.on("before_agent_start", (event) => {
-			event.systemPromptOptions.sections[MODE_PROMPT_SECTION] =
+		pi.on("before_agent_start", (event, ctx) => {
+			live = ctx;
+			const start = event as {
+				messageType?: unknown;
+				prompt?: unknown;
+				systemPromptOptions: { sections: Record<string, string> };
+			};
+			if (
+				(start.messageType === undefined || start.messageType === "user") &&
+				typeof start.prompt === "string" &&
+				start.prompt.trim().length > 0
+			) {
+				latestUserPrompt = start.prompt;
+			}
+			start.systemPromptOptions.sections[MODE_PROMPT_SECTION] =
 				modePromptSection(entry.currentMode(), [...DIRECT_MUTATION_TOOLS]);
 		});
 		pi.on("tool_call", (event) => {
@@ -1182,6 +1209,7 @@ export default defineExtension(
 			unwatch?.();
 			unwatch = undefined;
 			live = undefined;
+			latestUserPrompt = undefined;
 		});
 		pi.on("session_tree", (_event, ctx) => {
 			entry.restoreMode(ctx.sessionManager?.getBranch?.() ?? []);

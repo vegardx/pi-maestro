@@ -66,6 +66,11 @@ export interface SeatOptions {
 	 * one still declares the tool and never offers it.
 	 */
 	readonly shipDialog?: ShipDialogPort;
+	/**
+	 * Live active tool names exposed by the host session, passed to the gated
+	 * Bash tool so dedicated-tool redirects match what the model actually has.
+	 */
+	readonly availableTools?: () => ReadonlySet<string>;
 }
 
 /** The small, human-driven surface that remains after the workflow cutover. */
@@ -101,6 +106,9 @@ export function createSeat(options: SeatOptions = {}): Seat {
 				cwd,
 				mode: () => current,
 				policy,
+				...(options.availableTools
+					? { availableTools: options.availableTools }
+					: {}),
 			}),
 			holders: ["maestro"],
 		},

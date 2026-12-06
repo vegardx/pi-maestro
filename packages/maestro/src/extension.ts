@@ -457,6 +457,10 @@ export function startSeat(
 			cwd,
 			shipDialog,
 			sessionId: () => options.sessionId?.() ?? sessionId,
+			availableTools: () =>
+				bound && pi.getActiveTools
+					? new Set(pi.getActiveTools())
+					: new Set<string>(),
 			...(options.agentDir ? { agentDir: options.agentDir } : {}),
 			...(options.host ? { host: options.host } : {}),
 		});

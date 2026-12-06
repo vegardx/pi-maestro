@@ -23,14 +23,6 @@ import type { ExecutionPolicySettings } from "./execution-policy.js";
 import type { Mode } from "./mode.js";
 import { analyzeShellProgram } from "./shell-program.js";
 
-const AVAILABLE_ALTERNATIVES = new Set([
-	"read",
-	"grep",
-	"find",
-	"ls",
-	"delete",
-]);
-
 export interface BashToolDeps {
 	readonly cwd: string;
 	readonly mode: () => Mode;
@@ -40,6 +32,11 @@ export interface BashToolDeps {
 	 * decision, not this tool's.
 	 */
 	readonly policy: (ctx: ExtensionContext) => ExecutionPolicySettings;
+	/**
+	 * Live active tool names in the session, queried per invocation so
+	 * dedicated-tool redirects only fire for tools the model can actually call.
+	 */
+	readonly availableTools?: () => ReadonlySet<string>;
 	readonly confirm?: (command: string, reason: string) => Promise<boolean>;
 	readonly direct?: BashOperations;
 	readonly assessment?: () => CommandAssessment | undefined;
@@ -64,6 +61,7 @@ export function createGatedBashOperations(deps: GatedBashDeps): BashOperations {
 	return {
 		...host,
 		exec: async (command, cwd, options) => {
+			const availableTools = deps.availableTools?.();
 			const decision = gateBash({
 				command,
 				mode: deps.mode(),
@@ -71,7 +69,7 @@ export function createGatedBashOperations(deps: GatedBashDeps): BashOperations {
 				...(deps.assessment?.()
 					? { assessment: deps.assessment?.() as CommandAssessment }
 					: {}),
-				availableTools: AVAILABLE_ALTERNATIVES,
+				...(availableTools ? { availableTools } : {}),
 				...(deps.confirmBash?.() ? { confirmBash: true } : {}),
 			});
 			deps.onDecision?.(command, decision);

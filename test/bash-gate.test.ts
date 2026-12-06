@@ -81,6 +81,47 @@ describe("mode-aware shell enforcement", () => {
 		});
 		expect(refusal(decision)).toMatch(/plan policy refuses/);
 	});
+
+	it("redirects to a dedicated tool only when that tool is currently active", async () => {
+		const ran: string[] = [];
+		const active = new Set<string>(["read", "delete"]);
+		const ops = createGatedBashOperations({
+			cwd: "/repo",
+			mode: () => mode("auto"),
+			policy: () => DEFAULT_EXECUTION_POLICY,
+			availableTools: () => active,
+			direct: {
+				exec: async (command) => {
+					ran.push(command);
+					return { exitCode: 0 };
+				},
+			},
+		});
+
+		// `grep`, `ls`, and `find` are not active, so shell forms run without redirect.
+		await ops.exec("rg needle src", "/repo", { onData() {} });
+		await ops.exec("ls packages", "/repo", { onData() {} });
+		await ops.exec("find src -name '*.ts'", "/repo", { onData() {} });
+		expect(ran).toEqual([
+			"rg needle src",
+			"ls packages",
+			"find src -name '*.ts'",
+		]);
+
+		// `read` and `delete` are active, so exact equivalents redirect.
+		await expect(
+			ops.exec("cat README.md", "/repo", { onData() {} }),
+		).rejects.toThrow(/Use the read tool/);
+		await expect(
+			ops.exec("rm notes.txt", "/repo", { onData() {} }),
+		).rejects.toThrow(/Use the delete tool/);
+
+		// Activating `grep` dynamically causes `rg` to redirect on the next call.
+		active.add("grep");
+		await expect(
+			ops.exec("rg needle src", "/repo", { onData() {} }),
+		).rejects.toThrow(/Use the grep tool/);
+	});
 });
 
 describe("registered bash tool", () => {

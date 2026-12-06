@@ -12,6 +12,9 @@ import {
 import { resolveSessionModel } from "@vegardx/pi-subagent/session-model-provider";
 import { afterEach, describe, expect, it } from "vitest";
 import maestroExtension, {
+	MODE_ENTRY_TYPE,
+	MODE_PROMPT_SECTION,
+	restoredModeFromBranch,
 	type SeatHost,
 	seatToolBlockReason,
 	startSeat,
@@ -800,5 +803,156 @@ describe("publication dialogs on the seat's own gate", () => {
 		// Escaping the deferred dialog still stops publication, with nothing run.
 		expect(published.ok).toBe(false);
 		expect(published.commands).toEqual([]);
+	});
+});
+
+describe("live mode section and session persistence", () => {
+	it("reconstructs the latest valid mode from a session branch", () => {
+		expect(restoredModeFromBranch([])).toBeUndefined();
+		expect(
+			restoredModeFromBranch([
+				{ type: "custom", customType: MODE_ENTRY_TYPE, data: { mode: "hack" } },
+				{ type: "custom", customType: "other", data: { mode: "plan" } },
+				{
+					type: "custom",
+					customType: MODE_ENTRY_TYPE,
+					data: { mode: "invalid" },
+				},
+			]),
+		).toBe("hack");
+		expect(
+			restoredModeFromBranch([
+				{ type: "custom", customType: MODE_ENTRY_TYPE, data: { mode: "hack" } },
+				{ type: "custom", customType: MODE_ENTRY_TYPE, data: { mode: "auto" } },
+			]),
+		).toBe("auto");
+	});
+
+	it("persists mode changes and restores them without duplicate entries or eager seat build", async () => {
+		const appended: { customType: string; data: unknown }[] = [];
+		const h = host();
+		const entry = startSeat(
+			{
+				...h.pi,
+				appendEntry: (customType, data) => appended.push({ customType, data }),
+			},
+			{ cwd: temp("maestro-cwd-"), agentDir: temp("maestro-agent-") },
+		);
+		entry.runtimeBound();
+
+		// Restoring an empty branch keeps default `plan` without building tools.
+		expect(entry.restoreMode([])).toBe("plan");
+		expect(h.tools).toEqual([]);
+		expect(appended).toEqual([]);
+
+		// Switching mode records one persistence entry.
+		await h.run("mode", "hack");
+		expect(entry.currentMode()).toBe("hack");
+		expect(appended).toEqual([
+			{ customType: MODE_ENTRY_TYPE, data: { mode: "hack" } },
+		]);
+
+		// Restoring a branch (as on /reload or /tree) updates mode without writing another entry.
+		expect(
+			entry.restoreMode([
+				{ type: "custom", customType: MODE_ENTRY_TYPE, data: { mode: "auto" } },
+			]),
+		).toBe("auto");
+		expect(entry.currentMode()).toBe("auto");
+		expect(appended).toHaveLength(1);
+
+		// Restoring an earlier branch with no mode entry returns to `plan`.
+		expect(entry.restoreMode([])).toBe("plan");
+		expect(entry.currentMode()).toBe("plan");
+		expect(appended).toHaveLength(1);
+	});
+
+	it("patches systemPromptOptions.sections.maestro_mode and restores mode on session_start/session_tree", async () => {
+		const handlers = new Map<
+			string,
+			Array<(event: unknown, ctx: unknown) => unknown>
+		>();
+		const commands = new Map<
+			string,
+			{ handler(args: string, ctx: unknown): Promise<void> }
+		>();
+		const appended: { customType: string; data: unknown }[] = [];
+		const events = createEventBus();
+		const pi = {
+			events,
+			on: (
+				event: string,
+				handler: (event: unknown, ctx: unknown) => unknown,
+			) => {
+				const list = handlers.get(event) ?? [];
+				list.push(handler);
+				handlers.set(event, list);
+			},
+			registerTool: () => {},
+			registerCommand: (
+				name: string,
+				spec: { handler(args: string, ctx: unknown): Promise<void> },
+			) => commands.set(name, spec),
+			appendEntry: (customType: string, data?: unknown) =>
+				appended.push({ customType, data }),
+		} as unknown as ExtensionAPI;
+
+		await maestroExtension(pi);
+
+		const runBeforeAgentStart = () => {
+			const sections: Record<string, string> = {};
+			for (const handler of handlers.get("before_agent_start") ?? []) {
+				handler({ systemPromptOptions: { sections } }, {});
+			}
+			return sections[MODE_PROMPT_SECTION];
+		};
+
+		const sessionCtx = (branch: unknown[]) => ({
+			cwd: temp("maestro-cwd-"),
+			isProjectTrusted: () => true,
+			sessionManager: {
+				getSessionId: () => "sess-1",
+				getBranch: () => branch,
+			},
+			ui: {
+				notify() {},
+				setFooter() {},
+			},
+		});
+
+		// Reloading a session whose branch was in `hack` restores `hack` immediately.
+		for (const handler of handlers.get("session_start") ?? []) {
+			await handler(
+				{},
+				sessionCtx([
+					{
+						type: "custom",
+						customType: MODE_ENTRY_TYPE,
+						data: { mode: "hack" },
+					},
+				]),
+			);
+		}
+		expect(runBeforeAgentStart()).toContain("Current Maestro mode: hack");
+		expect(appended).toEqual([]);
+
+		// Interactive `/mode ask` updates the section and appends one entry.
+		await commands.get("mode")?.handler("ask", {
+			hasUI: false,
+			sessionManager: { getSessionId: () => "sess-1" },
+			ui: { notify() {}, confirm: async () => false },
+		});
+		expect(runBeforeAgentStart()).toContain("Current Maestro mode: ask");
+		expect(appended).toEqual([
+			{ customType: MODE_ENTRY_TYPE, data: { mode: "ask" } },
+		]);
+
+		// Navigating `/tree` to an earlier branch with no mode entry restores `plan`.
+		for (const handler of handlers.get("session_tree") ?? []) {
+			await handler({}, sessionCtx([]));
+		}
+		expect(runBeforeAgentStart()).toContain("Current Maestro mode: plan");
+		expect(runBeforeAgentStart()).toContain("write, edit, delete");
+		expect(appended).toHaveLength(1);
 	});
 });

@@ -13,7 +13,7 @@
 	],
 	"pi": {
 		"extensions": [
-			"packages/maestro/src/rpiv-ask-extension.ts",
+			"packages/maestro/src/ask-extension.ts",
 			"packages/prompt-assist/src/index.ts",
 			"packages/smart-compact/src/index.ts",
 			"packages/maestro/src/extension.ts"
@@ -36,10 +36,10 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.4",
-		"@earendil-works/pi-agent-core": "1.4.0",
-		"@earendil-works/pi-ai": "1.4.0",
-		"@earendil-works/pi-coding-agent": "1.4.0",
-		"@earendil-works/pi-tui": "1.4.0",
+		"@earendil-works/pi-agent-core": "1.8.0",
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@earendil-works/pi-tui": "1.8.0",
 		"@types/node": "^24.13.3",
 		"@vegardx/pi-subagent": "file:../pi-subagent",
 		"husky": "^9.1.7",
@@ -52,14 +52,15 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@juicesharp/rpiv-ask-user-question": "2.6.1",
-		"@juicesharp/rpiv-i18n": "2.6.1",
 		"jiti": "^2.7.0"
 	},
 	"overrides": {
 		"@earendil-works/pi-coding-agent": {
 			"undici": "^8.12.3",
-			"minimatch": "^11.0.0"
-		}
+			"minimatch": "^11.0.10"
+		},
+		"cross-spawn": "^7.1.2",
+		"minimatch": "^11.0.10",
+		"ws": "^8.23.1"
 	}
 }

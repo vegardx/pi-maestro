@@ -31,8 +31,8 @@ describe("scaffold", () => {
 	it("wires exactly the extension packages into the pi manifest", () => {
 		const entries = [...pkg.pi.extensions].sort();
 		const want = [
+			"packages/maestro/src/ask-extension.ts",
 			"packages/maestro/src/extension.ts",
-			"packages/maestro/src/rpiv-ask-extension.ts",
 			"packages/prompt-assist/src/index.ts",
 			"packages/smart-compact/src/index.ts",
 		].sort();

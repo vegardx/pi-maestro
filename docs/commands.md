@@ -272,8 +272,9 @@ in the confirmation and the hand-off continues. Neither throws into the session.
   which is read at call time — so "ship it" in the conversation reaches the same
   dialog the gate opens, and a session with nothing parked is told so by name.
 - Pi's built-in `write` and `edit` remain available in ask, auto and hack.
-- `ask_user_question` comes from
-  `@juicesharp/rpiv-ask-user-question` for model-authored clarifications.
+- `ask` is pi-maestro's structured interactive question tool (single-select,
+  multi-select, free-text, expandable option-tabbed previews, per-answer notes,
+  mandatory Review/Confirm, and a `d` discuss-instead escape hatch).
 - `subagent` is supplied independently by `@vegardx/pi-subagent`.
 
 There is **no plan-authoring tool**. Writing a plan is not a tool call: the

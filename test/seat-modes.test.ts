@@ -470,3 +470,65 @@ describe("the mode-exit seam", () => {
 		expect(entry.currentMode()).toBe("auto");
 	});
 });
+
+describe("bash dedicated-tool redirects follow live active tools", () => {
+	it("allows ls when no ls tool is active and redirects once ls is activated", async () => {
+		const h = host(["read", "bash"]);
+		const opts = seatOptions();
+		const entry = startSeat(h.pi, opts);
+		h.bind();
+		entry.runtimeBound();
+		const bash = entry
+			.seat()
+			.tools.definitionsFor("maestro")
+			.find((tool) => tool.name === "bash");
+		expect(bash).toBeDefined();
+
+		const ctx = {
+			cwd: opts.cwd,
+			isProjectTrusted: () => false,
+			sessionManager: {
+				getSessionId: () => "seat-modes-session",
+				getSessionFile: () => undefined,
+			},
+			ui: {
+				confirm: async () => false,
+				notify() {},
+			},
+		} as unknown as Parameters<NonNullable<typeof bash>["execute"]>[4];
+
+		// `ls` is not in active tools, so it executes without redirecting.
+		await expect(
+			bash?.execute(
+				"bash-ls-1",
+				{ command: `ls ${opts.cwd}` },
+				undefined,
+				undefined,
+				ctx,
+			),
+		).resolves.toBeDefined();
+
+		// `read` is in active tools, so `cat` redirects.
+		await expect(
+			bash?.execute(
+				"bash-cat-1",
+				{ command: "cat README.md" },
+				undefined,
+				undefined,
+				ctx,
+			),
+		).rejects.toThrow(/Use the read tool/);
+
+		// Once `ls` becomes active on the host, `ls` redirects too.
+		h.pi.setActiveTools?.([...h.active(), "ls"]);
+		await expect(
+			bash?.execute(
+				"bash-ls-2",
+				{ command: `ls ${opts.cwd}` },
+				undefined,
+				undefined,
+				ctx,
+			),
+		).rejects.toThrow(/Use the ls tool/);
+	});
+});

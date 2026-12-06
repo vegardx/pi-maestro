@@ -750,15 +750,25 @@ export function createAskView(
 			q.kind === "multi"
 				? `space/1-${rowCount} toggle · enter next`
 				: `1-${rowCount}/enter select`;
-		const hints = [
-			"↑↓ move",
-			pickHint,
-			"n note",
-			...(q.hasPreviews ? ["f fullscreen preview"] : []),
-			"d discuss",
-			"tab switch",
-			"esc cancel",
-		];
+		const hints = q.hasPreviews
+			? [
+					"↑↓ options",
+					"j/k scroll preview",
+					pickHint,
+					"f fullscreen",
+					"n note",
+					"d discuss",
+					"tab",
+					"esc",
+				]
+			: [
+					"↑↓/j/k move",
+					pickHint,
+					"n note",
+					"d discuss",
+					"tab switch",
+					"esc cancel",
+				];
 		return frameNormalView(
 			renderTabStrip(state, theme),
 			body,
@@ -864,7 +874,11 @@ export function createAskView(
 					});
 					return;
 				}
-				if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.ctrl("u"))) {
+				if (
+					matchesKey(data, Key.pageUp) ||
+					matchesKey(data, Key.ctrl("u")) ||
+					data === "K"
+				) {
 					dispatch({
 						type: "preview-scroll",
 						delta: -8,
@@ -872,7 +886,11 @@ export function createAskView(
 					});
 					return;
 				}
-				if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.ctrl("d"))) {
+				if (
+					matchesKey(data, Key.pageDown) ||
+					matchesKey(data, Key.ctrl("d")) ||
+					data === "J"
+				) {
 					dispatch({
 						type: "preview-scroll",
 						delta: 8,
@@ -924,12 +942,56 @@ export function createAskView(
 				dispatch({ type: "back" });
 				return;
 			}
-			if (matchesKey(data, Key.up) || data === "k") {
+			const activeQuestion = currentQuestion(state);
+			const previewScrollable = Boolean(
+				!isConfirmTab(state) && activeQuestion?.hasPreviews,
+			);
+			if (matchesKey(data, Key.up)) {
 				dispatch({ type: "move", delta: -1 });
 				return;
 			}
-			if (matchesKey(data, Key.down) || data === "j") {
+			if (matchesKey(data, Key.down)) {
 				dispatch({ type: "move", delta: 1 });
+				return;
+			}
+			if (data === "k") {
+				dispatch(
+					previewScrollable
+						? {
+								type: "preview-scroll",
+								delta: -1,
+								maxScroll: lastMaxPreviewScroll,
+							}
+						: { type: "move", delta: -1 },
+				);
+				return;
+			}
+			if (data === "j") {
+				dispatch(
+					previewScrollable
+						? {
+								type: "preview-scroll",
+								delta: 1,
+								maxScroll: lastMaxPreviewScroll,
+							}
+						: { type: "move", delta: 1 },
+				);
+				return;
+			}
+			if (data === "K" && previewScrollable) {
+				dispatch({
+					type: "preview-scroll",
+					delta: -6,
+					maxScroll: lastMaxPreviewScroll,
+				});
+				return;
+			}
+			if (data === "J" && previewScrollable) {
+				dispatch({
+					type: "preview-scroll",
+					delta: 6,
+					maxScroll: lastMaxPreviewScroll,
+				});
 				return;
 			}
 			if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.ctrl("u"))) {

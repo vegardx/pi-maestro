@@ -384,14 +384,26 @@ describe("ask TUI view", () => {
 		// Option 1 (long preview) -> 16 body rows + 4 frame lines = 20 rows.
 		const opt1 = view.render(110);
 		expect(opt1).toHaveLength(20);
+		expect(opt1.join("\n")).toContain("j/k scroll preview");
 
-		// Option 2 (short preview) -> EXACT same height (zero vertical jump).
+		// In normal preview mode, `j`/`J` scrolls the preview directly without moving option cursor.
 		view.handleInput?.("j");
+		expect(view.state().cursors[0]).toBe(0);
+		expect(view.state().previewScroll).toBe(1);
+		view.handleInput?.("J");
+		expect(view.state().previewScroll).toBe(7);
+		view.handleInput?.("k");
+		expect(view.state().previewScroll).toBe(6);
+
+		// Down arrow moves to Option 2 (short preview) -> EXACT same height (zero vertical jump).
+		view.handleInput?.("\x1b[B");
+		expect(view.state().cursors[0]).toBe(1);
 		const opt2 = view.render(110);
 		expect(opt2).toHaveLength(opt1.length);
 
-		// Option 3 (Type something…, no preview) -> EXACT same height.
-		view.handleInput?.("j");
+		// Down arrow moves to Option 3 (Type something…, no preview) -> EXACT same height.
+		view.handleInput?.("\x1b[B");
+		expect(view.state().cursors[0]).toBe(2);
 		const opt3 = view.render(110);
 		expect(opt3).toHaveLength(opt1.length);
 

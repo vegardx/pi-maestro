@@ -52,3 +52,27 @@ describe("Bash auditor tier", () => {
 		},
 	);
 });
+
+describe("Bash auditor classifierModel", () => {
+	function classifierModel(value: unknown): string | undefined {
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({
+				extensionConfig: {
+					maestro: { bash: { auditor: { classifierModel: value } } },
+				},
+			}),
+		);
+		return readExecutionPolicySettings(cwd, agentDir, { projectTrusted: false })
+			.auditor.classifierModel;
+	}
+
+	it("accepts provider/id and off, ignoring malformed values", () => {
+		expect(classifierModel("github-copilot/gpt-6-luna-decisions")).toBe(
+			"github-copilot/gpt-6-luna-decisions",
+		);
+		expect(classifierModel("off")).toBe("off");
+		expect(classifierModel("gpt-6-luna-decisions")).toBeUndefined();
+		expect(classifierModel(42)).toBeUndefined();
+	});
+});

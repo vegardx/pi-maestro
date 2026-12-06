@@ -87,9 +87,16 @@ is side-effect free.
 
 `tier` is one of `fast`, `light`, `normal`, or `frontier` and resolves through
 the configured model roster; `model` may instead bind an exact
-`provider/model`. The raw command, intent, parsed arguments, and bounded probe
-output are sent unchanged to that model, which may resolve to a different
-provider than the seat. Do not place credentials directly in shell arguments.
+`provider/model`. When the Pi host exposes decision (`classifier`) models via
+`modelRegistry.classify()`, the auditor tries a decision model first
+(preferring `github-copilot/gpt-6-luna-decisions`, then `openai/gpt-6-luna`,
+then `github-copilot/microsoft-decision-1`, or any pinned
+`bash.auditor.classifierModel`; set `classifierModel: "off"` to skip decision
+models) and escalates to the chat auditor only when an unknown bare CLI needs
+`--help` probes or the classifier is unavailable. The raw command, intent,
+parsed arguments, and bounded probe output are sent unchanged to that model,
+which may resolve to a different provider than the seat. Do not place
+credentials directly in shell arguments.
 A failed, timed-out, malformed, invalid, or repeated probe leaves the assessment
 uncertain, so the mode's `uncertain` action applies. Audits and probe results are
 not cached.

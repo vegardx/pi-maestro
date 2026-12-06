@@ -19,6 +19,12 @@ export interface BashAuditorSettings {
 	readonly enabled: boolean;
 	readonly tier: TierId;
 	readonly model?: string;
+	/**
+	 * Exact decision/classifier model (`provider/id`), or `"off"` to skip
+	 * decision models and always use the chat auditor. Omitted prefers available
+	 * decision models automatically (starting with `github-copilot/gpt-6-luna-decisions`).
+	 */
+	readonly classifierModel?: string;
 	readonly timeoutMs: number;
 	readonly maxTokens: number;
 }
@@ -135,6 +141,7 @@ export function readExecutionPolicySettings(
 	const { merged } = readLayeredExtensionConfig(cwd, agentDir, trust);
 	const config = merged.maestro as ExtensionConfig | undefined;
 	const model = readPath(config, "bash.auditor.model");
+	const classifierModel = readPath(config, "bash.auditor.classifierModel");
 	return {
 		auditor: {
 			enabled: readPath(config, "bash.auditor.enabled") !== false,
@@ -144,6 +151,10 @@ export function readExecutionPolicySettings(
 				DEFAULT_EXECUTION_POLICY.auditor.tier,
 			),
 			...(typeof model === "string" && model.includes("/") ? { model } : {}),
+			...(typeof classifierModel === "string" &&
+			(classifierModel === "off" || classifierModel.includes("/"))
+				? { classifierModel }
+				: {}),
 			timeoutMs: boundedNumber(
 				readPath(config, "bash.auditor.timeoutMs"),
 				DEFAULT_EXECUTION_POLICY.auditor.timeoutMs,

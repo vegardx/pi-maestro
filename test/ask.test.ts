@@ -343,6 +343,73 @@ describe("ask TUI view", () => {
 			expect(visibleWidth(line)).toBeLessThanOrEqual(90);
 		}
 	});
+
+	it("keeps a rock-steady height across options, tabs, free-text editor, confirm, and discuss", () => {
+		const questions = normalizeQuestions([
+			{
+				id: "layout",
+				header: "Layout",
+				question: "Pick layout?",
+				options: [
+					{
+						label: "Long preview",
+						description: "Options left, long preview right",
+						preview: Array.from(
+							{ length: 24 },
+							(_, i) => `- Line ${i + 1}`,
+						).join("\n"),
+						recommended: true,
+					},
+					{
+						label: "Short preview",
+						description: "Short 2-line preview",
+						preview: "# Short\n\nTwo lines.",
+					},
+				],
+			},
+			{
+				id: "notes",
+				header: "Notes",
+				question: "Any tweaks?",
+				placeholder: "Type freely",
+			},
+		]);
+		const view = createAskView(fakeTui(30), fakeTheme(), questions, vi.fn());
+		view.focused = true;
+
+		// Option 1 (long preview) -> 16 body rows + 4 frame lines = 20 rows.
+		const opt1 = view.render(110);
+		expect(opt1).toHaveLength(20);
+
+		// Option 2 (short preview) -> EXACT same height (zero vertical jump).
+		view.handleInput?.("j");
+		const opt2 = view.render(110);
+		expect(opt2).toHaveLength(opt1.length);
+
+		// Option 3 (Type something…, no preview) -> EXACT same height.
+		view.handleInput?.("j");
+		const opt3 = view.render(110);
+		expect(opt3).toHaveLength(opt1.length);
+
+		// Tab to free-text editor -> EXACT same height AND spacious editor canvas.
+		view.handleInput?.("\t");
+		expect(view.state().mode).toBe("input-custom");
+		const freeText = view.render(110);
+		expect(freeText).toHaveLength(opt1.length);
+		expect(freeText.join("\n")).toContain("Hint: Type freely");
+
+		// Tab to Confirm -> EXACT same height.
+		view.handleInput?.("\t");
+		expect(isConfirmTab(view.state())).toBe(true);
+		const confirmLines = view.render(110);
+		expect(confirmLines).toHaveLength(opt1.length);
+
+		// Press `d` (Discuss instead) -> EXACT same height.
+		view.handleInput?.("d");
+		expect(view.state().mode).toBe("input-discuss");
+		const discussLines = view.render(110);
+		expect(discussLines).toHaveLength(opt1.length);
+	});
 });
 
 describe("ask extension and fallback execution", () => {

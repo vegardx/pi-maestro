@@ -31,7 +31,8 @@ import {
 } from "./ask-state.js";
 
 const SIDE_BY_SIDE_MIN_WIDTH = 88;
-const COMPACT_PREVIEW_MAX_LINES = 14;
+const FIXED_BODY_ROWS = 16;
+const MIN_EDITOR_CANVAS_ROWS = 6;
 
 function padRight(line: string, width: number): string {
 	const clipped = truncateToWidth(line, width);
@@ -268,17 +269,66 @@ export function createAskView(
 		dispatch({ type: "submit-text", text: value });
 	};
 
+	function normalBodyRows(): number {
+		const termRows = tui.terminal?.rows ?? 24;
+		return Math.min(FIXED_BODY_ROWS, Math.max(8, termRows - 6));
+	}
+
+	/**
+	 * Frame every normal-mode screen to an identical total height (`bodyRows + 4`)
+	 * so switching options, tabs, notes, free-text, discuss, or confirm never
+	 * shifts the dialog vertically.
+	 */
+	function frameNormalView(
+		title: string,
+		bodyLines: readonly string[],
+		footer: string,
+		width: number,
+		badgeLabel = "ASK",
+	): string[] {
+		const innerWidth = Math.max(20, width - 4);
+		const bodyRows = normalBodyRows();
+		const out: string[] = [topBorder(title, width, theme, badgeLabel)];
+		for (let row = 0; row < bodyRows; row += 1) {
+			out.push(boxLine(bodyLines[row] ?? "", innerWidth, theme));
+		}
+		out.push(dividerLine(width, theme));
+		out.push(boxLine(theme.fg("dim", footer), innerWidth, theme));
+		out.push(bottomBorder(width, theme));
+		return out;
+	}
+
+	function sliceAroundFocus(
+		lines: readonly string[],
+		focusStart: number,
+		focusEnd: number,
+		maxRows: number,
+	): string[] {
+		if (lines.length <= maxRows) return [...lines];
+		let start = 0;
+		if (focusEnd >= maxRows) {
+			start = Math.min(focusEnd - maxRows + 1, lines.length - maxRows);
+		}
+		if (focusStart < start) {
+			start = focusStart;
+		}
+		return lines.slice(start, start + maxRows);
+	}
+
 	function renderOptionsList(
 		question: NormalizedQuestion,
 		width: number,
-	): string[] {
+	): { lines: string[]; focusStart: number; focusEnd: number } {
 		const rows = rowsForQuestion(question);
 		const cursor = state.cursors[state.tabIndex] ?? 0;
 		const draft = state.answers[question.id];
 		const lines: string[] = [];
+		let focusStart = 0;
+		let focusEnd = 0;
 
 		rows.forEach((row, index) => {
 			const highlighted = index === cursor;
+			if (highlighted) focusStart = lines.length;
 			const pointer = highlighted ? theme.fg("accent", "❯") : " ";
 			const ordinal = `${index + 1}.`;
 			let prefix = `${pointer} ${ordinal} `;
@@ -323,6 +373,7 @@ export function createAskView(
 					lines.push(truncateToWidth(`      ${wrapped}`, width));
 				}
 			}
+			if (highlighted) focusEnd = Math.max(focusStart, lines.length - 1);
 		});
 
 		if (draft?.note) {
@@ -335,7 +386,7 @@ export function createAskView(
 			}
 		}
 
-		return lines;
+		return { lines, focusStart, focusEnd };
 	}
 
 	function renderPreviewBox(
@@ -439,6 +490,7 @@ export function createAskView(
 
 	function renderEditorView(width: number): string[] {
 		const innerWidth = Math.max(20, width - 4);
+		const bodyRows = normalBodyRows();
 		const q = currentQuestion(state);
 		let heading: string;
 		let promptLine: string;
@@ -461,48 +513,66 @@ export function createAskView(
 		} else {
 			heading = renderTabStrip(state, theme);
 			promptLine = q?.question ?? "Enter your answer:";
-			hint = q?.placeholder ?? "Type your answer";
+			hint = q?.placeholder
+				? `Hint: ${q.placeholder}`
+				: "Type your answer below";
 			footer =
 				q?.kind === "text"
-					? "enter next · shift+enter newline · tab switch tab · esc options"
+					? "enter next · shift+enter newline · tab switch tab · esc exit editor"
 					: "enter save · shift+enter newline · esc back";
 		}
 
-		const out: string[] = [topBorder(heading, width, theme)];
+		const body: string[] = [];
 		for (const wrapped of wrapTextWithAnsi(
 			theme.bold(promptLine),
 			innerWidth,
 		)) {
-			out.push(boxLine(wrapped, innerWidth, theme));
+			body.push(wrapped);
 		}
-		out.push(boxLine("", innerWidth, theme));
-		const editorLines = [...editor.render(innerWidth)];
-		for (const line of editorLines) {
-			out.push(boxLine(line, innerWidth, theme));
+		for (const wrapped of wrapTextWithAnsi(theme.fg("dim", hint), innerWidth)) {
+			body.push(wrapped);
 		}
-		out.push(boxLine(theme.fg("dim", hint), innerWidth, theme));
-		out.push(dividerLine(width, theme));
-		out.push(boxLine(theme.fg("dim", footer), innerWidth, theme));
-		out.push(bottomBorder(width, theme));
-		return out;
+		body.push("");
+
+		// Expand Pi's Editor to a roomy multi-line canvas inside the fixed frame.
+		const rawEditor = [...editor.render(innerWidth)];
+		const availableForEditor = Math.max(3, bodyRows - body.length);
+		if (rawEditor.length >= 3) {
+			const topRule = rawEditor[0] ?? "";
+			const bottomRule = rawEditor.at(-1) ?? "";
+			const innerContent = rawEditor.slice(1, -1);
+			const maxInner = Math.max(1, availableForEditor - 2);
+			const targetInner = Math.min(
+				maxInner,
+				Math.max(MIN_EDITOR_CANVAS_ROWS, innerContent.length),
+			);
+			const visibleInner =
+				innerContent.length > maxInner
+					? innerContent.slice(innerContent.length - maxInner)
+					: innerContent;
+			body.push(topRule);
+			for (let row = 0; row < targetInner; row += 1) {
+				body.push(visibleInner[row] ?? "");
+			}
+			body.push(bottomRule);
+		} else {
+			body.push(...rawEditor);
+		}
+
+		return frameNormalView(heading, body, footer, width);
 	}
 
 	function renderConfirmView(width: number): string[] {
 		const innerWidth = Math.max(20, width - 4);
 		const ready = allQuestionsAnswered(state);
 		const cursor = state.cursors[state.tabIndex] ?? 0;
-		const out: string[] = [
-			topBorder(renderTabStrip(state, theme), width, theme),
-			boxLine(
-				theme.bold(
-					ready
-						? "Review & confirm before sending:"
-						: "Some questions still need an answer:",
-				),
-				innerWidth,
-				theme,
+		const body: string[] = [
+			theme.bold(
+				ready
+					? "Review & confirm before sending:"
+					: "Some questions still need an answer:",
 			),
-			boxLine("", innerWidth, theme),
+			"",
 		];
 
 		for (const q of state.questions) {
@@ -521,27 +591,27 @@ export function createAskView(
 					: theme.fg("warning", "(unanswered)");
 			const line = `${icon} ${theme.bold(q.header)}: ${summary}`;
 			for (const wrapped of wrapTextWithAnsi(line, innerWidth)) {
-				out.push(boxLine(wrapped, innerWidth, theme));
+				body.push(wrapped);
 			}
 			if (draft?.note) {
 				for (const wrapped of wrapTextWithAnsi(
 					theme.fg("dim", `    note: ${draft.note}`),
 					innerWidth,
 				)) {
-					out.push(boxLine(wrapped, innerWidth, theme));
+					body.push(wrapped);
 				}
 			}
 		}
 
-		out.push(boxLine("", innerWidth, theme));
+		body.push("");
 		if (state.generalNote) {
 			for (const wrapped of wrapTextWithAnsi(
 				`${theme.fg("accent", "Overall note:")} ${state.generalNote}`,
 				innerWidth,
 			)) {
-				out.push(boxLine(wrapped, innerWidth, theme));
+				body.push(wrapped);
 			}
-			out.push(boxLine("", innerWidth, theme));
+			body.push("");
 		}
 
 		const confirmLabel = ready
@@ -550,125 +620,131 @@ export function createAskView(
 		const editLabel = "[Go back to edit]";
 		const row0Raw = `${cursor === 0 ? theme.fg("accent", "❯") : " "} ${cursor === 0 ? theme.fg("accent", theme.bold(confirmLabel)) : confirmLabel}`;
 		const row1Raw = `${cursor === 1 ? theme.fg("accent", "❯") : " "} ${cursor === 1 ? theme.fg("accent", theme.bold(editLabel)) : editLabel}`;
-		out.push(
-			boxLine(
-				cursor === 0
-					? theme.bg("selectedBg", padRight(row0Raw, innerWidth))
-					: row0Raw,
-				innerWidth,
-				theme,
-			),
+		const actionStart = body.length;
+		body.push(
+			cursor === 0
+				? theme.bg("selectedBg", padRight(row0Raw, innerWidth))
+				: row0Raw,
 		);
-		out.push(
-			boxLine(
-				cursor === 1
-					? theme.bg("selectedBg", padRight(row1Raw, innerWidth))
-					: row1Raw,
-				innerWidth,
-				theme,
-			),
+		body.push(
+			cursor === 1
+				? theme.bg("selectedBg", padRight(row1Raw, innerWidth))
+				: row1Raw,
 		);
-		out.push(dividerLine(width, theme));
-		out.push(
-			boxLine(
-				theme.fg(
-					"dim",
-					"enter confirm · ↑↓ move · n overall note · d discuss · ← back · esc cancel",
-				),
-				innerWidth,
-				theme,
-			),
+		const visibleBody = sliceAroundFocus(
+			body,
+			actionStart,
+			body.length - 1,
+			normalBodyRows(),
 		);
-		out.push(bottomBorder(width, theme));
-		return out;
+
+		return frameNormalView(
+			renderTabStrip(state, theme),
+			visibleBody,
+			"enter confirm · ↑↓ move · n overall note · d discuss · ← back · esc cancel",
+			width,
+		);
 	}
 
 	function renderQuestionView(width: number): string[] {
 		const q = currentQuestion(state);
 		if (!q) return renderConfirmView(width);
 		const innerWidth = Math.max(20, width - 4);
-		const out: string[] = [
-			topBorder(renderTabStrip(state, theme), width, theme),
-		];
+		const bodyRows = normalBodyRows();
+		const body: string[] = [];
 		for (const wrapped of wrapTextWithAnsi(
 			theme.bold(q.question),
 			innerWidth,
 		)) {
-			out.push(boxLine(wrapped, innerWidth, theme));
+			body.push(wrapped);
 		}
-		out.push(boxLine("", innerWidth, theme));
+		body.push("");
 
 		if (q.kind === "text") {
 			const draft = state.answers[q.id];
 			const currentText = draft?.customText
 				? draft.customText
 				: theme.fg("dim", "(empty — press enter to type)");
-			out.push(boxLine(`Answer: ${currentText}`, innerWidth, theme));
-			out.push(dividerLine(width, theme));
-			out.push(
-				boxLine(
-					theme.fg(
-						"dim",
-						"enter type answer · tab switch · d discuss · esc cancel",
-					),
-					innerWidth,
-					theme,
-				),
+			body.push(`Answer: ${currentText}`);
+			return frameNormalView(
+				renderTabStrip(state, theme),
+				body,
+				"enter type answer · tab switch · d discuss · esc cancel",
+				width,
 			);
-			out.push(bottomBorder(width, theme));
-			return out;
 		}
 
 		const cursor = state.cursors[state.tabIndex] ?? 0;
 		const activeOption = q.options[cursor];
 		const activePreview = activeOption?.preview;
+		const contentRows = Math.max(4, bodyRows - body.length);
 		lastMaxPreviewScroll = 0;
 
 		if (q.hasPreviews && width >= SIDE_BY_SIDE_MIN_WIDTH) {
 			const leftWidth = Math.max(28, Math.floor((innerWidth - 3) * 0.42));
 			const rightWidth = Math.max(28, innerWidth - 3 - leftWidth);
-			const leftLines = renderOptionsList(q, leftWidth);
+			const renderedLeft = renderOptionsList(q, leftWidth);
+			const leftLines = sliceAroundFocus(
+				renderedLeft.lines,
+				renderedLeft.focusStart,
+				renderedLeft.focusEnd,
+				contentRows,
+			);
+			const previewMaxLines = Math.max(2, contentRows - 2);
 			const rightLines: string[] = [theme.fg("muted", theme.bold("Preview"))];
 			if (activePreview) {
 				const preview = renderPreviewBox(
 					activePreview,
 					rightWidth,
-					COMPACT_PREVIEW_MAX_LINES,
+					previewMaxLines,
 				);
 				lastMaxPreviewScroll = preview.maxScroll;
 				rightLines.push(...preview.lines);
 			} else {
 				rightLines.push(theme.fg("dim", "(no preview for this option)"));
 			}
-			const rowCount = Math.max(leftLines.length, rightLines.length);
 			const sep = theme.fg("borderMuted", "│");
-			for (let row = 0; row < rowCount; row += 1) {
+			for (let row = 0; row < contentRows; row += 1) {
 				const left = padRight(leftLines[row] ?? "", leftWidth);
 				const right = padRight(rightLines[row] ?? "", rightWidth);
-				out.push(boxLine(`${left} ${sep} ${right}`, innerWidth, theme));
+				body.push(`${left} ${sep} ${right}`);
 			}
-		} else {
-			for (const line of renderOptionsList(q, innerWidth)) {
-				out.push(boxLine(line, innerWidth, theme));
+		} else if (q.hasPreviews) {
+			const optionBudget = Math.max(3, Math.floor(contentRows * 0.45));
+			const renderedLeft = renderOptionsList(q, innerWidth);
+			const leftLines = sliceAroundFocus(
+				renderedLeft.lines,
+				renderedLeft.focusStart,
+				renderedLeft.focusEnd,
+				optionBudget,
+			);
+			for (let row = 0; row < optionBudget; row += 1) {
+				body.push(leftLines[row] ?? "");
 			}
+			body.push(theme.fg("muted", theme.bold("Preview")));
+			const previewBudget = Math.max(1, contentRows - optionBudget - 2);
 			if (activePreview) {
-				out.push(boxLine("", innerWidth, theme));
-				out.push(
-					boxLine(theme.fg("muted", theme.bold("Preview")), innerWidth, theme),
-				);
 				const preview = renderPreviewBox(
 					activePreview,
 					innerWidth,
-					COMPACT_PREVIEW_MAX_LINES,
+					previewBudget,
 				);
 				lastMaxPreviewScroll = preview.maxScroll;
-				for (const line of preview.lines) {
-					out.push(boxLine(line, innerWidth, theme));
-				}
+				body.push(...preview.lines);
+			} else {
+				body.push(theme.fg("dim", "(no preview for this option)"));
 			}
+		} else {
+			const renderedLeft = renderOptionsList(q, innerWidth);
+			const visibleOptions = sliceAroundFocus(
+				renderedLeft.lines,
+				renderedLeft.focusStart,
+				renderedLeft.focusEnd,
+				contentRows,
+			);
+			body.push(...visibleOptions);
 		}
 
-		out.push(dividerLine(width, theme));
 		const rowCount = rowsForQuestion(q).length;
 		const pickHint =
 			q.kind === "multi"
@@ -683,9 +759,12 @@ export function createAskView(
 			"tab switch",
 			"esc cancel",
 		];
-		out.push(boxLine(theme.fg("dim", hints.join(" · ")), innerWidth, theme));
-		out.push(bottomBorder(width, theme));
-		return out;
+		return frameNormalView(
+			renderTabStrip(state, theme),
+			body,
+			hints.join(" · "),
+			width,
+		);
 	}
 
 	return {

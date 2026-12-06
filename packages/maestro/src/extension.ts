@@ -28,7 +28,13 @@ import {
 	type ModeExitContext,
 	type ModeExitHook,
 } from "./exit-flow.js";
-import { MODE_NAMES, type Mode, type ModeName, modeCeiling } from "./mode.js";
+import {
+	MODE_NAMES,
+	type Mode,
+	type ModeName,
+	modeCeiling,
+	modePromptSection,
+} from "./mode.js";
 import { seatRoutingFor } from "./model-router.js";
 import {
 	createRunNarrator,
@@ -81,6 +87,42 @@ import { registerModelRoutingFor } from "./workflow-routing-provider.js";
 export { beginModeExit, type ModeExitHook };
 
 const DIRECT_MUTATION_TOOLS = new Set(["write", "edit", "delete"]);
+
+/** Session custom-entry type used to persist the active mode across reloads. */
+export const MODE_ENTRY_TYPE = "maestro-mode";
+
+/** Structured system-prompt section key patched on `before_agent_start`. */
+export const MODE_PROMPT_SECTION = "maestro_mode";
+
+/**
+ * Reconstruct the active mode from the current session branch, or `undefined`
+ * when the branch carries no valid mode entry (defaulting to `plan`).
+ */
+export function restoredModeFromBranch(
+	entries: readonly unknown[],
+): ModeName | undefined {
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = entries[index];
+		if (!entry || typeof entry !== "object") continue;
+		const record = entry as {
+			type?: unknown;
+			customType?: unknown;
+			data?: unknown;
+		};
+		if (record.type !== "custom" || record.customType !== MODE_ENTRY_TYPE)
+			continue;
+		const modeValue =
+			record.data && typeof record.data === "object"
+				? (record.data as { mode?: unknown }).mode
+				: undefined;
+		if (
+			typeof modeValue === "string" &&
+			MODE_NAMES.includes(modeValue as ModeName)
+		)
+			return modeValue as ModeName;
+	}
+	return undefined;
+}
 
 /**
  * What the `/mode` notice says the posture does at the end of a plan run.
@@ -159,6 +201,11 @@ export interface SeatHost {
 	getActiveTools?(): string[];
 	setActiveTools?(toolNames: string[]): void;
 	/**
+	 * Durable TUI/session-only custom entry, used to persist the active mode on
+	 * the session branch so `/reload`, `/tree`, and resume restore it.
+	 */
+	appendEntry?(customType: string, data?: unknown): void;
+	/**
 	 * Pi's shared bus, where the workflow runtime answers discovery and where a
 	 * decided `ship` is announced. Optional: a seat on a host without one keeps
 	 * working — the hand-off takes its documented fallback, and
@@ -211,6 +258,12 @@ export interface StartSeatOptions {
 export interface SeatEntry {
 	seat(): Seat;
 	currentMode(): ModeName;
+	/**
+	 * Restore the active mode from a session branch without appending a
+	 * duplicate persistence entry, and without eagerly building the seat when
+	 * the restored posture is the default `plan`.
+	 */
+	restoreMode(entries: readonly unknown[]): ModeName;
 	/** Resolves once the exit flow, if any, has finished. */
 	exitSettled(): Promise<void>;
 	/**
@@ -451,6 +504,8 @@ export function startSeat(
 			pi.setActiveTools(next);
 	};
 
+	let restoring = false;
+
 	const seat = (): Seat => {
 		if (built) return built;
 		const created = createSeat({
@@ -467,9 +522,26 @@ export function startSeat(
 		built = created;
 		// Registration follows the mode, so it follows every route into one —
 		// the `/mode` command, and the exit flow's own `setMode`.
-		created.onModeChange(() => syncTools(created));
+		created.onModeChange((next) => {
+			syncTools(created);
+			if (!restoring && bound) {
+				pi.appendEntry?.(MODE_ENTRY_TYPE, { mode: next });
+			}
+		});
 		syncTools(created);
 		return created;
+	};
+
+	const restoreMode = (entries: readonly unknown[]): ModeName => {
+		const target = restoredModeFromBranch(entries) ?? "plan";
+		const current = built?.mode().name ?? "plan";
+		if (target === current) return current;
+		restoring = true;
+		try {
+			return seat().setMode(target).name;
+		} finally {
+			restoring = false;
+		}
 	};
 
 	pi.registerCommand("mode", {
@@ -773,6 +845,7 @@ export function startSeat(
 	return {
 		seat,
 		currentMode: () => built?.mode().name ?? "plan",
+		restoreMode,
 		exitSettled: exit.settled,
 		abortExitFlow: exit.abort,
 		runtimeBound: () => {
@@ -997,6 +1070,10 @@ export default defineExtension(
 					"warning",
 				);
 		});
+		pi.on("before_agent_start", (event) => {
+			event.systemPromptOptions.sections[MODE_PROMPT_SECTION] =
+				modePromptSection(entry.currentMode(), [...DIRECT_MUTATION_TOOLS]);
+		});
 		pi.on("tool_call", (event) => {
 			const reason = seatToolBlockReason(entry.currentMode(), event.toolName);
 			if (reason) return { block: true, reason };
@@ -1099,11 +1176,15 @@ export default defineExtension(
 			started = ctx;
 			entry.runtimeBound();
 			entry.abortExitFlow();
+			entry.restoreMode(ctx.sessionManager?.getBranch?.() ?? []);
 			// The watcher holds a context from the session that is gone, and the
 			// announcement it would make could not be asked about anywhere.
 			unwatch?.();
 			unwatch = undefined;
 			live = undefined;
+		});
+		pi.on("session_tree", (_event, ctx) => {
+			entry.restoreMode(ctx.sessionManager?.getBranch?.() ?? []);
 		});
 		maestro.capabilities.register(CAPABILITIES.modes, {
 			current: entry.currentMode,

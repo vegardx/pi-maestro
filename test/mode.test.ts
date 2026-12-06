@@ -17,6 +17,7 @@ import {
 	mode,
 	modeCeiling,
 	modeOf,
+	modePromptSection,
 	modes,
 	PLAN_EXIT_MODES,
 	planGatesFor,
@@ -83,5 +84,32 @@ describe("what the mode decides about the end of a run", () => {
 		expect([...PLAN_EXIT_MODES]).toEqual(["ask", "auto"]);
 		for (const name of PLAN_EXIT_MODES)
 			expect(planGatesFor(name)).not.toBeUndefined();
+	});
+});
+
+describe("modePromptSection", () => {
+	it("describes plan as read-only with blocked tools and read-only delegation", () => {
+		const text = modePromptSection("plan", ["write", "edit", "delete"]);
+		expect(text).toContain("Current Maestro mode: plan");
+		expect(text).toContain("working tree: read-only");
+		expect(text).toContain("delegation workspace: read-only");
+		expect(text).toContain("write, edit, delete");
+	});
+
+	it("distinguishes ask and auto by publication behavior", () => {
+		const ask = modePromptSection("ask", ["write", "edit", "delete"]);
+		const auto = modePromptSection("auto", ["write", "edit", "delete"]);
+		expect(ask).toContain("Current Maestro mode: ask");
+		expect(ask).toContain("parks at its ship decision");
+		expect(ask).not.toContain("write, edit, delete");
+		expect(auto).toContain("Current Maestro mode: auto");
+		expect(auto).toContain("publishes on completion");
+	});
+
+	it("describes hack with reduced safeguards and unbounded delegation", () => {
+		const hack = modePromptSection("hack", ["write", "edit", "delete"]);
+		expect(hack).toContain("Current Maestro mode: hack");
+		expect(hack).toContain("safeguards: reduced");
+		expect(hack).toContain("delegation workspace: unbounded");
 	});
 });

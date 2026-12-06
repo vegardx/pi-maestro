@@ -217,3 +217,45 @@ export function modeCeiling(name: ModeName): DelegationCeiling | undefined {
 		? { workspaceModes: ["read-only", "worktree"] }
 		: { workspaceModes: ["read-only"] };
 }
+
+/**
+ * Concise model-facing summary of the active posture, derived from the same
+ * three facts (`cwd`, `safeguards`, `publication`) and `modeCeiling` rather
+ * than authored per mode name. Injected into `systemPromptOptions.sections` on
+ * `before_agent_start` so Pi patches only the section when the mode changes.
+ */
+export function modePromptSection(
+	name: ModeName,
+	blockedTools: readonly string[] = [],
+): string {
+	const posture = mode(name);
+	const ceiling = modeCeiling(name);
+	const delegation = ceiling?.workspaceModes
+		? ceiling.workspaceModes.join(", ")
+		: "unbounded";
+	const lines = [
+		`Current Maestro mode: ${posture.name} (working tree: ${posture.cwd === "write" ? "writable" : "read-only"}, safeguards: ${posture.safeguards}, plan publication: ${posture.publication}, delegation workspace: ${delegation}).`,
+	];
+	if (posture.cwd === "read") {
+		const tools =
+			blockedTools.length > 0
+				? `Direct mutation tools (${blockedTools.join(", ")}) are blocked. `
+				: "";
+		lines.push(
+			`${tools}Bash refuses recognized writes and uncertain effects; plan only and do not modify files.`,
+		);
+	} else if (posture.safeguards === "reduced") {
+		lines.push(
+			"Direct edits and unbounded delegations are allowed; Bash safeguards are reduced (explicit destructive/privileged policy rules still apply).",
+		);
+	} else {
+		const ending =
+			posture.publication === "auto"
+				? "a plan run publishes on completion"
+				: "a plan run parks at its ship decision for confirmation";
+		lines.push(
+			`Direct edits and worktree delegations are allowed; Bash enforces safeguards, and ${ending}.`,
+		);
+	}
+	return lines.join("\n");
+}

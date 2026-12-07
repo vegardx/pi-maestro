@@ -95,6 +95,47 @@ describe("Maestro footer", () => {
 		expect(defaultLines[0]).toContain("/tmp/demo-repo (main)");
 		expect(widgetFactory).toBeUndefined();
 
+		// When pi-dock attaches in afterFooter mode, dock lines render below status line.
+		const handlers = new Map<string, Set<(raw: unknown) => void>>();
+		const piWithEvents = {
+			getThinkingLevel: () => "medium",
+			events: {
+				emit(channel: string, payload: unknown) {
+					for (const fn of handlers.get(channel) ?? []) fn(payload);
+				},
+				on(channel: string, fn: (raw: unknown) => void) {
+					const set = handlers.get(channel) ?? new Set();
+					set.add(fn);
+					handlers.set(channel, set);
+					return () => set.delete(fn);
+				},
+			},
+		} as unknown as ExtensionAPI;
+		handlers.set(
+			"pi-dock:v1:footer-attach",
+			new Set([
+				(raw: unknown) => {
+					const payload = raw as {
+						onAttached: (
+							fn: (w: number, t: Theme) => string[],
+							dispose: () => void,
+						) => void;
+					};
+					payload.onAttached(
+						() => ["  ● main", "  ○ reviewer  running"],
+						() => {},
+					);
+				},
+			]),
+		);
+		installMaestroFooter({ pi: piWithEvents, ctx, mode: () => "auto" });
+		const composed = footerFactory?.(fakeTui, plainTheme, footerData);
+		const composedLines = composed?.render(100) ?? [];
+		expect(composedLines).toHaveLength(3);
+		expect(composedLines[0]).toContain("/tmp/demo-repo (main)");
+		expect(composedLines[1]).toContain("● main");
+		expect(composedLines[2]).toContain("○ reviewer");
+
 		// Configured: above editor widget + empty bottom footer.
 		installMaestroFooter({ pi, ctx, mode: () => "auto", placement: "above" });
 		expect(widgetPlacement).toBe("aboveEditor");

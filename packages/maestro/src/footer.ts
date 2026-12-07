@@ -85,6 +85,10 @@ const MODE_COLOR: Record<ModeName, ThemeColor> = {
 
 export const MAESTRO_STATUS_WIDGET_KEY = "maestro-status";
 
+const DOCK_FOOTER_ATTACH_CHANNEL = "pi-dock:v1:footer-attach";
+const DOCK_HOST_READY_CHANNEL = "pi-dock:v1:host-ready";
+const DOCK_PROTOCOL_VERSION = 1;
+
 export type FooterPlacement = "below" | "above";
 
 export function parseFooterPlacement(raw: unknown): FooterPlacement {
@@ -172,10 +176,58 @@ export function installMaestroFooter(options: {
 					dispose: () => unsub?.(),
 				};
 			}
+
+			// Optional zero-coupling composition with `@vegardx/pi-dock`: when the
+			// dock is configured as `afterFooter` (default), render its live lines
+			// cleanly below our status line so the status bar stays right under `> _`.
+			let renderDockAfter:
+				| ((width: number, activeTheme: Theme) => string[])
+				| undefined;
+			let detachDock: (() => void) | undefined;
+			let disposed = false;
+
+			const attachDock = () => {
+				if (disposed || !pi.events) return;
+				detachDock?.();
+				detachDock = undefined;
+				renderDockAfter = undefined;
+				pi.events.emit(DOCK_FOOTER_ATTACH_CHANNEL, {
+					version: DOCK_PROTOCOL_VERSION,
+					requestRender: () => tuiHandle.requestRender(),
+					onAttached(
+						renderLines: (width: number, activeTheme: Theme) => string[],
+						dispose: () => void,
+					) {
+						if (disposed) {
+							dispose();
+							return;
+						}
+						renderDockAfter = renderLines;
+						detachDock = dispose;
+						tuiHandle.requestRender();
+					},
+				});
+			};
+			attachDock();
+			const unsubDockReady = pi.events?.on(DOCK_HOST_READY_CHANNEL, () => {
+				attachDock();
+			});
+
 			return {
 				invalidate: () => tuiHandle.requestRender(),
-				render: (width: number) => [renderStatusLine(width, theme, data)],
-				dispose: () => unsub?.(),
+				render: (width: number) => {
+					const statusLine = renderStatusLine(width, theme, data);
+					const extra = renderDockAfter?.(width, theme) ?? [];
+					return extra.length > 0 ? [statusLine, ...extra] : [statusLine];
+				},
+				dispose: () => {
+					disposed = true;
+					unsubDockReady?.();
+					detachDock?.();
+					detachDock = undefined;
+					renderDockAfter = undefined;
+					unsub?.();
+				},
 			};
 		},
 	);

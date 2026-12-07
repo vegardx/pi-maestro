@@ -85,12 +85,20 @@ const MODE_COLOR: Record<ModeName, ThemeColor> = {
 
 export const MAESTRO_STATUS_WIDGET_KEY = "maestro-status";
 
+export type FooterPlacement = "below" | "above";
+
+export function parseFooterPlacement(raw: unknown): FooterPlacement {
+	return raw === "above" ? "above" : "below";
+}
+
 export function installMaestroFooter(options: {
 	readonly pi: ExtensionAPI;
 	readonly ctx: ExtensionContext;
 	readonly mode: () => ModeName;
+	readonly placement?: FooterPlacement;
 }): (() => void) | undefined {
 	const { pi, ctx, mode } = options;
+	const placement: FooterPlacement = options.placement ?? "below";
 	if (!ctx.hasUI || !ctx.ui.setFooter) return undefined;
 	let widgetTui: TUI | undefined;
 	let footerTui: TUI | undefined;
@@ -138,7 +146,12 @@ export function installMaestroFooter(options: {
 		return compose(left, candidates, width);
 	}
 
-	const hasAboveWidget = typeof ctx.ui.setWidget === "function";
+	const renderAbove =
+		placement === "above" && typeof ctx.ui.setWidget === "function";
+
+	if (!renderAbove && typeof ctx.ui.setWidget === "function") {
+		ctx.ui.setWidget(MAESTRO_STATUS_WIDGET_KEY, undefined);
+	}
 
 	ctx.ui.setFooter(
 		(tuiHandle: TUI, theme: Theme, data: ReadonlyFooterDataProvider) => {
@@ -151,9 +164,7 @@ export function installMaestroFooter(options: {
 							footerTui?.requestRender();
 						})
 					: undefined;
-			if (hasAboveWidget) {
-				// Status renders above the input box so the below-editor area stays
-				// dedicated to the live session & task deck.
+			if (renderAbove) {
 				widgetTui?.requestRender();
 				return {
 					invalidate: () => widgetTui?.requestRender(),
@@ -169,7 +180,7 @@ export function installMaestroFooter(options: {
 		},
 	);
 
-	if (hasAboveWidget) {
+	if (renderAbove) {
 		ctx.ui.setWidget(
 			MAESTRO_STATUS_WIDGET_KEY,
 			(tuiHandle: TUI, theme: Theme) => {

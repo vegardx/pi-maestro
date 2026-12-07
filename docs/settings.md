@@ -10,6 +10,9 @@ warns once at start.
 {
   "extensionConfig": {
     "maestro": {
+      "footer": {
+        "placement": "below"
+      },
       "bash": {
         "auditor": {
           "enabled": true,

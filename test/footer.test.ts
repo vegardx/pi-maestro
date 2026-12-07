@@ -10,6 +10,7 @@ import {
 	contextLabel,
 	installMaestroFooter,
 	MAESTRO_STATUS_WIDGET_KEY,
+	parseFooterPlacement,
 } from "../packages/maestro/src/footer.js";
 
 describe("Maestro footer", () => {
@@ -24,7 +25,14 @@ describe("Maestro footer", () => {
 		expect(contextLabel(ctx)).toEqual({ text: "341k/1.1m", color: "muted" });
 	});
 
-	it("renders the status line above the editor and empties the bottom footer", () => {
+	it("defaults footer placement to below and validates settings strictly", () => {
+		expect(parseFooterPlacement(undefined)).toBe("below");
+		expect(parseFooterPlacement("below")).toBe("below");
+		expect(parseFooterPlacement("above")).toBe("above");
+		expect(parseFooterPlacement("invalid")).toBe("below");
+	});
+
+	it("renders in the bottom footer by default and moves above editor when placement is above", () => {
 		let footerFactory:
 			| ((
 					tui: TUI,
@@ -69,8 +77,6 @@ describe("Maestro footer", () => {
 			},
 		} as unknown as ExtensionContext;
 
-		installMaestroFooter({ pi, ctx, mode: () => "auto" });
-
 		const fakeTui = { requestRender: vi.fn() } as unknown as TUI;
 		const plainTheme = {
 			fg: (_c: string, text: string) => text,
@@ -81,16 +87,26 @@ describe("Maestro footer", () => {
 			onBranchChange: () => () => {},
 		} as unknown as ReadonlyFooterDataProvider;
 
+		// Default: below editor in normal footer.
+		installMaestroFooter({ pi, ctx, mode: () => "auto" });
+		const defaultBottom = footerFactory?.(fakeTui, plainTheme, footerData);
+		const defaultLines = defaultBottom?.render(100) ?? [];
+		expect(defaultLines).toHaveLength(1);
+		expect(defaultLines[0]).toContain("/tmp/demo-repo (main)");
+		expect(widgetFactory).toBeUndefined();
+
+		// Configured: above editor widget + empty bottom footer.
+		installMaestroFooter({ pi, ctx, mode: () => "auto", placement: "above" });
 		expect(widgetPlacement).toBe("aboveEditor");
-		const bottomComponent = footerFactory?.(fakeTui, plainTheme, footerData);
-		expect(bottomComponent?.render(100)).toEqual([]);
+		const emptyBottom = footerFactory?.(fakeTui, plainTheme, footerData);
+		expect(emptyBottom?.render(100)).toEqual([]);
 
 		const aboveComponent = widgetFactory?.(fakeTui, plainTheme);
-		const lines = aboveComponent?.render(100) ?? [];
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toContain("/tmp/demo-repo (main)");
-		expect(lines[0]).toContain("42k/200k");
-		expect(lines[0]).toContain("GPT 6.2 Sol (medium)");
-		expect(lines[0]).toContain("auto");
+		const aboveLines = aboveComponent?.render(100) ?? [];
+		expect(aboveLines).toHaveLength(1);
+		expect(aboveLines[0]).toContain("/tmp/demo-repo (main)");
+		expect(aboveLines[0]).toContain("42k/200k");
+		expect(aboveLines[0]).toContain("GPT 6.2 Sol (medium)");
+		expect(aboveLines[0]).toContain("auto");
 	});
 });

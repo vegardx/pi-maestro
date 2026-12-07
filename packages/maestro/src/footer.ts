@@ -83,6 +83,8 @@ const MODE_COLOR: Record<ModeName, ThemeColor> = {
 	hack: "error",
 };
 
+export const MAESTRO_STATUS_WIDGET_KEY = "maestro-status";
+
 export function installMaestroFooter(options: {
 	readonly pi: ExtensionAPI;
 	readonly ctx: ExtensionContext;
@@ -90,62 +92,101 @@ export function installMaestroFooter(options: {
 }): (() => void) | undefined {
 	const { pi, ctx, mode } = options;
 	if (!ctx.hasUI || !ctx.ui.setFooter) return undefined;
-	let tui: TUI | undefined;
+	let widgetTui: TUI | undefined;
+	let footerTui: TUI | undefined;
+	let footerData: ReadonlyFooterDataProvider | undefined;
 	const cwd = ctx.cwd ?? "";
 	const home = homedir();
 
+	function renderStatusLine(
+		width: number,
+		theme: Theme,
+		data: ReadonlyFooterDataProvider | undefined,
+	): string {
+		const branch = data?.getGitBranch();
+		const short = cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+		const left = theme.fg("muted", branch ? `${short} (${branch})` : short);
+		const context = contextLabel(ctx);
+		const model = modelLabel(ctx, pi);
+		const currentMode = mode();
+		type Segment = readonly [styled: string, visible: string];
+		const segments: Array<Segment | undefined> = [
+			context
+				? [theme.fg(context.color, context.text), context.text]
+				: undefined,
+			model ? [theme.fg("muted", model), model] : undefined,
+			[theme.bold(theme.fg(MODE_COLOR[currentMode], currentMode)), currentMode],
+		];
+		const present = segments.filter((value): value is Segment => !!value);
+		const candidates: FooterCandidate[] = [];
+		const push = (chosen: readonly Segment[]) => {
+			candidates.push({
+				styled: chosen.map(([styled]) => styled).join(theme.fg("muted", " | ")),
+				visible: chosen.map(([, visible]) => visible).join(" | "),
+			});
+		};
+		push(present);
+		let reduced = present;
+		if (context) {
+			reduced = reduced.filter((segment) => segment[1] !== context.text);
+			push(reduced);
+		}
+		if (model) {
+			reduced = reduced.filter((segment) => segment[1] !== model);
+			push(reduced);
+		}
+		return compose(left, candidates, width);
+	}
+
+	const hasAboveWidget = typeof ctx.ui.setWidget === "function";
+
 	ctx.ui.setFooter(
 		(tuiHandle: TUI, theme: Theme, data: ReadonlyFooterDataProvider) => {
-			tui = tuiHandle;
+			footerTui = tuiHandle;
+			footerData = data;
+			const unsub =
+				typeof data.onBranchChange === "function"
+					? data.onBranchChange(() => {
+							widgetTui?.requestRender();
+							footerTui?.requestRender();
+						})
+					: undefined;
+			if (hasAboveWidget) {
+				// Status renders above the input box so the below-editor area stays
+				// dedicated to the live session & task deck.
+				widgetTui?.requestRender();
+				return {
+					invalidate: () => widgetTui?.requestRender(),
+					render: () => [],
+					dispose: () => unsub?.(),
+				};
+			}
 			return {
 				invalidate: () => tuiHandle.requestRender(),
-				render: (width: number) => {
-					const branch = data.getGitBranch();
-					const short = cwd.startsWith(home)
-						? `~${cwd.slice(home.length)}`
-						: cwd;
-					const left = theme.fg(
-						"muted",
-						branch ? `${short} (${branch})` : short,
-					);
-					const context = contextLabel(ctx);
-					const model = modelLabel(ctx, pi);
-					const currentMode = mode();
-					type Segment = readonly [styled: string, visible: string];
-					const segments: Array<Segment | undefined> = [
-						context
-							? [theme.fg(context.color, context.text), context.text]
-							: undefined,
-						model ? [theme.fg("muted", model), model] : undefined,
-						[
-							theme.bold(theme.fg(MODE_COLOR[currentMode], currentMode)),
-							currentMode,
-						],
-					];
-					const present = segments.filter((value): value is Segment => !!value);
-					const candidates: FooterCandidate[] = [];
-					const push = (chosen: readonly Segment[]) => {
-						candidates.push({
-							styled: chosen
-								.map(([styled]) => styled)
-								.join(theme.fg("muted", " | ")),
-							visible: chosen.map(([, visible]) => visible).join(" | "),
-						});
-					};
-					push(present);
-					let reduced = present;
-					if (context) {
-						reduced = reduced.filter((segment) => segment[1] !== context.text);
-						push(reduced);
-					}
-					if (model) {
-						reduced = reduced.filter((segment) => segment[1] !== model);
-						push(reduced);
-					}
-					return [compose(left, candidates, width)];
-				},
+				render: (width: number) => [renderStatusLine(width, theme, data)],
+				dispose: () => unsub?.(),
 			};
 		},
 	);
-	return () => tui?.requestRender();
+
+	if (hasAboveWidget) {
+		ctx.ui.setWidget(
+			MAESTRO_STATUS_WIDGET_KEY,
+			(tuiHandle: TUI, theme: Theme) => {
+				widgetTui = tuiHandle;
+				return {
+					invalidate: () => tuiHandle.requestRender(),
+					render: (width: number) => [
+						renderStatusLine(width, theme, footerData),
+					],
+				};
+			},
+			{ placement: "aboveEditor" },
+		);
+	}
+
+	return () => {
+		widgetTui?.requestRender();
+		footerTui?.requestRender();
+	};
 }

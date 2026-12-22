@@ -163,6 +163,24 @@ export default defineExtension(
 					},
 				);
 
+				// `complete` resolves on a cut-off, failed or aborted generation and
+				// leaves the partial text in `content`. A compaction replaces history
+				// for good, so anything but a finished answer is not a summary.
+				if (response.stopReason !== "stop") {
+					if (!callSignal.aborted) {
+						const detail = response.errorMessage
+							? `${response.stopReason}: ${redactSecrets(response.errorMessage)}`
+							: response.stopReason;
+						notifyOnce(
+							ctx,
+							`incomplete:${response.stopReason}`,
+							`smart-compact: summary did not finish (${detail}), using default compaction`,
+							"warning",
+						);
+					}
+					return;
+				}
+
 				const summary = response.content
 					.filter((c): c is { type: "text"; text: string } => c.type === "text")
 					.map((c) => c.text)

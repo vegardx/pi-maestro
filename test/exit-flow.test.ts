@@ -1721,6 +1721,22 @@ describe("the controller that straddles the posture change", () => {
 		expect(c.ran).toEqual([]);
 	});
 
+	it("only switches when nothing has been said yet", async () => {
+		const said = (...branch: unknown[]) =>
+			({
+				...ctx,
+				sessionManager: { getBranch: () => branch },
+			}) as exitFlow.ModeExitContext;
+		const c = controller({ kind: "keep-planning" });
+		const setup = { type: "model_change" };
+		expect(await c.subject.hook("plan", "ask", said())).toBe("switch");
+		expect(await c.subject.hook("plan", "ask", said(setup))).toBe("switch");
+		expect(c.ran).toEqual([]);
+		const message = { type: "message", message: { role: "user" } };
+		await c.subject.hook("plan", "ask", said(setup, message));
+		expect(c.ran).toHaveLength(1);
+	});
+
 	it("says `settled` for the three outcomes that moved the posture", async () => {
 		for (const outcome of [
 			{ kind: "switch-only", why: "nothing to plan" },

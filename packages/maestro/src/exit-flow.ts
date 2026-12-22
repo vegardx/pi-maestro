@@ -205,6 +205,19 @@ export interface ModeExitContext {
 	readonly getContextUsage?: () => ContextUsageView | undefined;
 	readonly thinkingLevel?: ThinkingLevel;
 	readonly model?: { readonly id: string } | undefined;
+	readonly sessionManager?: { getBranch(): readonly unknown[] };
+}
+
+/** A session nobody has written to yet holds no plan to form. */
+function nothingSaid(ctx: ModeExitContext): boolean {
+	const branch = ctx.sessionManager?.getBranch();
+	return (
+		branch !== undefined &&
+		!branch.some(
+			(entry) =>
+				(entry as { message?: { role?: unknown } }).message?.role === "user",
+		)
+	);
 }
 
 /** `ContextUsage`, as this module reads one. */
@@ -1558,7 +1571,7 @@ export function createModeExitController(
 			ctx.ui.notify(switchedToHack(storedPlanCount(deps.store)), "info");
 			return "switch";
 		}
-		if (!ctx.hasUI) return "switch";
+		if (!ctx.hasUI || nothingSaid(ctx)) return "switch";
 
 		const own = new AbortController();
 		controller = own;

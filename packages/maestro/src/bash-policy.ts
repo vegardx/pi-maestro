@@ -7,6 +7,12 @@ import {
 	type DeterministicAssessment,
 	type SuggestableTool,
 } from "./bash-contracts.js";
+import {
+	assessGhApi,
+	assessHttp,
+	assessRemoteVerb,
+	hasLongOption,
+} from "./command-options.js";
 import type { ExecutionPolicySettings } from "./execution-policy.js";
 import type { ModeName } from "./mode.js";
 import {
@@ -18,18 +24,15 @@ const HOST_READ = new Set([
 	"pwd",
 	"ls",
 	"wc",
-	"file",
 	"stat",
 	"du",
 	"df",
 	"which",
 	"type",
-	"date",
 	"printenv",
 	"whoami",
 	"id",
 	"groups",
-	"hostname",
 	"uname",
 	"true",
 	"false",
@@ -224,14 +227,15 @@ export function assessBashCommand(command: string): DeterministicAssessment {
 		}
 		if (hasExecutionEnvironmentOverride(part.environment))
 			unresolved.add("execution environment overrides command resolution");
-		if (
-			HOST_READ.has(executable) ||
-			FILE_READ.has(executable) ||
-			SEARCH.has(executable)
-		)
-			effects.add("filesystem-read");
+		if (HOST_READ.has(executable)) effects.add("filesystem-read");
+		else if (FILE_READ.has(executable) || SEARCH.has(executable))
+			assessReader(executable, part.args, effects, unresolved);
+		else if (["date", "hostname", "file"].includes(executable))
+			assessHostReport(executable, part.args, effects, unresolved);
+		else if (executable === "cd") assessCd(part.args, effects, unresolved);
 		else if (FIND.has(executable)) assessFind(part.args, effects, unresolved);
-		else if (FILTERS.has(executable)) effects.add("filesystem-read");
+		else if (FILTERS.has(executable))
+			assessFilter(executable, part.args, effects, unresolved);
 		else if (WRITING_FILTERS.has(executable))
 			assessWritingFilter(executable, part.args, effects, unresolved);
 		else if (executable === "echo" || executable === "printf")
@@ -254,7 +258,7 @@ export function assessBashCommand(command: string): DeterministicAssessment {
 		else if (executable === "git") assessGit(part.args, effects, unresolved);
 		else if (executable === "gh") assessGh(part.args, effects, unresolved);
 		else if (executable === "curl" || executable === "wget")
-			assessHttp(part.args, effects);
+			assessHttp(executable, part.args, effects, unresolved);
 		else if (
 			PRIVILEGED.has(executable) ||
 			part.wrappers.some((w) => w === "sudo" || w === "doas")
@@ -497,7 +501,11 @@ function assessFind(
 ): void {
 	effects.add("filesystem-read");
 	if (
-		hasOption(args, ["-x", "--exec", "-X", "--exec-batch", "-exec", "-execdir"])
+		hasOption(args, ["--exec", "--exec-batch", "-exec", "-execdir"]) ||
+		args.includes("-ok") ||
+		args.includes("-okdir") ||
+		// `fd` clusters short options: `-Hx rm` runs `rm`.
+		args.some((arg) => /^-[a-zA-Z]*[xX]$/u.test(arg))
 	)
 		unresolved.add("find executes another command");
 	if (
@@ -508,6 +516,93 @@ function assessFind(
 		effects.add("workspace-write");
 		if (args.includes("-delete")) effects.add("destructive");
 	}
+}
+
+function assessReader(
+	executable: string,
+	args: readonly string[],
+	effects: Set<BashEffect>,
+	unresolved: Set<string>,
+): void {
+	effects.add("filesystem-read");
+	if (hasLongOption(args, ["--pre", "--hostname-bin", "--pager"]))
+		unresolved.add(`${executable} runs another command`);
+	if (
+		executable === "less" &&
+		(hasOption(args, ["-o", "-O"]) ||
+			hasLongOption(args, ["--log-file", "--LOG-FILE"]))
+	)
+		effects.add("workspace-write");
+}
+
+/** Tools that report by default and change something when given a value. */
+function assessHostReport(
+	executable: string,
+	args: readonly string[],
+	effects: Set<BashEffect>,
+	unresolved: Set<string>,
+): void {
+	effects.add("filesystem-read");
+	const reports =
+		executable === "date"
+			? args.every((arg) => /^(?:\+.*|-u|--utc|-R|-I[a-z]*)$/u.test(arg))
+			: executable === "hostname"
+				? args.every((arg) => /^-[sfidI]$/u.test(arg))
+				: !args.some((arg) => /^(?:-[a-zA-Z]*C|--c)/u.test(arg));
+	if (!reports) unresolved.add(`${executable} may change the host`);
+}
+
+/** `cd` within the workspace; anywhere else changes what later paths mean. */
+function assessCd(
+	args: readonly string[],
+	effects: Set<BashEffect>,
+	unresolved: Set<string>,
+): void {
+	const target = args[0];
+	if (
+		args.length === 1 &&
+		target !== undefined &&
+		!/^[-~$]/u.test(target) &&
+		!pathLeavesWorkspace(target)
+	)
+		effects.add("filesystem-read");
+	else unresolved.add("cd may leave the workspace");
+}
+
+function assessFilter(
+	executable: string,
+	args: readonly string[],
+	effects: Set<BashEffect>,
+	unresolved: Set<string>,
+): void {
+	effects.add("filesystem-read");
+	if (executable === "sort") {
+		if (
+			hasLongOption(args, ["--output"]) ||
+			args.some((arg) => /^-[a-zA-Z]*o/u.test(arg))
+		)
+			effects.add("workspace-write");
+		if (hasLongOption(args, ["--compress-program"]))
+			unresolved.add("sort runs another command");
+	}
+	// The second operand of `uniq` is the file it writes.
+	if (
+		executable === "uniq" &&
+		args.filter((arg) => !arg.startsWith("-")).length > 1
+	)
+		effects.add("workspace-write");
+}
+
+/** `sed -n` with nothing but line addresses to print. */
+function sedOnlyPrints(args: readonly string[]): boolean {
+	const flags = args.filter((arg) => arg.startsWith("-"));
+	const script = args.find((arg) => !arg.startsWith("-"));
+	return (
+		flags.length === 1 &&
+		flags[0] === "-n" &&
+		script !== undefined &&
+		/^(?:\d+|\$)(?:,(?:\+?\d+|\$))?p$/u.test(script)
+	);
 }
 
 function assessWritingFilter(
@@ -524,7 +619,8 @@ function assessWritingFilter(
 		)
 	)
 		effects.add("workspace-write");
-	else unresolved.add(`${executable} program effects are not fully parsed`);
+	else if (executable !== "sed" || !sedOnlyPrints(args))
+		unresolved.add(`${executable} program effects are not fully parsed`);
 }
 
 function assessPackage(
@@ -540,6 +636,37 @@ function assessPackage(
 		effects.add("remote-write");
 }
 
+const GIT_CONFIG_WRITES = [
+	"--unset",
+	"--unset-all",
+	"--add",
+	"--replace-all",
+	"--rename-section",
+	"--remove-section",
+	"--edit",
+];
+
+/** The listing forms of subcommands that otherwise write. */
+function gitOnlyLists(subcommand: string, args: readonly string[]): boolean {
+	const rest = args.slice(args.indexOf(subcommand) + 1);
+	switch (subcommand) {
+		case "branch":
+			return rest.every((arg) =>
+				/^(?:-[arv]+|--all|--remotes|--list|--show-current|--verbose)$/u.test(
+					arg,
+				),
+			);
+		case "tag":
+			return rest.every((arg) => arg === "-l" || arg === "--list");
+		case "stash":
+			return rest[0] === "list" || rest[0] === "show";
+		case "worktree":
+			return rest[0] === "list";
+		default:
+			return false;
+	}
+}
+
 function assessGit(
 	args: readonly string[],
 	effects: Set<BashEffect>,
@@ -553,6 +680,12 @@ function assessGit(
 		unresolved.add("git subcommand is missing");
 		return;
 	}
+	// Both make Git run a program of the caller's choosing.
+	if (
+		args.some((arg) => arg.startsWith("--exec-path=")) ||
+		hasLongOption(args, ["--ext-diff"])
+	)
+		unresolved.add("git runs another command");
 	if (subcommand === "config") {
 		if (
 			args.some(
@@ -564,6 +697,8 @@ function assessGit(
 			)
 		)
 			effects.add("host-write");
+		else if (hasLongOption(args, GIT_CONFIG_WRITES) || args.includes("-e"))
+			effects.add(writeEffect);
 		else if (
 			args.some((arg) =>
 				["--get", "--get-all", "--get-regexp", "--list", "-l"].includes(arg),
@@ -593,8 +728,16 @@ function assessGit(
 		else effects.add("filesystem-read");
 		return;
 	}
-	if (GIT_READ.has(subcommand)) effects.add("filesystem-read");
-	else if (subcommand === "push" || subcommand === "send-email") {
+	if (GIT_READ.has(subcommand) || gitOnlyLists(subcommand, args)) {
+		effects.add("filesystem-read");
+		if (hasLongOption(args, ["--output"])) effects.add(writeEffect);
+		if (
+			subcommand === "grep" &&
+			(hasLongOption(args, ["--open-files-in-pager"]) ||
+				args.some((arg) => /^-[a-zA-Z]*O/u.test(arg)))
+		)
+			unresolved.add("git grep opens another command");
+	} else if (subcommand === "push" || subcommand === "send-email") {
 		effects.add("remote-write");
 		if (
 			subcommand === "push" &&
@@ -625,17 +768,7 @@ function assessGh(
 ): void {
 	const lower = args.map((arg) => arg.toLowerCase());
 	if (lower[0] === "api") {
-		const method = optionValue(lower.slice(1), ["-x", "--method"]);
-		const body = hasOption(lower.slice(1), [
-			"-f",
-			"--field",
-			"-F",
-			"--raw-field",
-			"--input",
-		]);
-		if ((method && !["get", "head"].includes(method)) || body)
-			effects.add("remote-write");
-		else effects.add("remote-read");
+		assessGhApi(args.slice(1), effects, unresolved);
 		return;
 	}
 	const verb = lower[1];
@@ -648,45 +781,14 @@ function assessGh(
 	} else unresolved.add("unknown gh operation");
 }
 
-function assessHttp(args: readonly string[], effects: Set<BashEffect>): void {
-	const method = optionValue(args, ["-X", "--request"]);
-	const body = hasOption(args, [
-		"-d",
-		"--data",
-		"--data-raw",
-		"--data-binary",
-		"--upload-file",
-		"-T",
-		"-F",
-		"--form",
-		"--json",
-	]);
-	effects.add(
-		(!method || ["get", "head"].includes(method)) && !body
-			? "remote-read"
-			: "remote-write",
-	);
-	if (
-		hasOption(args, [
-			"-o",
-			"--output",
-			"-O",
-			"--output-document",
-			"-P",
-			"--directory-prefix",
-		])
-	)
-		effects.add("workspace-write");
-}
-
 function assessRemoteAdmin(
 	executable: string,
 	args: readonly string[],
 	effects: Set<BashEffect>,
 	unresolved: Set<string>,
 ): void {
-	const words = args.map((arg) => arg.toLowerCase());
 	if (executable === "terraform") {
+		const words = args.map((arg) => arg.toLowerCase());
 		effects.add("code-execution");
 		if (words.includes("plan")) {
 			effects.add("workspace-write");
@@ -699,26 +801,7 @@ function assessRemoteAdmin(
 		} else unresolved.add("terraform operation is not classified");
 		return;
 	}
-	if (
-		words.some((word) =>
-			["get", "list", "describe", "show", "logs", "status"].includes(word),
-		)
-	)
-		effects.add("remote-read");
-	else if (
-		words.some((word) => ["delete", "destroy", "terminate"].includes(word))
-	) {
-		effects.add("remote-write");
-		effects.add("destructive");
-	} else if (
-		words.some((word) =>
-			["apply", "create", "update", "set", "patch", "deploy", "run"].includes(
-				word,
-			),
-		)
-	)
-		effects.add("remote-write");
-	else unresolved.add(`${executable} operation is not classified`);
+	assessRemoteVerb(executable, args, effects, unresolved);
 }
 
 function pathLeavesWorkspace(value: string): boolean {
@@ -755,8 +838,7 @@ function hasExecutionEnvironmentOverride(
 ): boolean {
 	return Object.keys(environment).some(
 		(key) =>
-			EXECUTION_ENVIRONMENT_KEYS.has(key) ||
-			/^(?:LD_|DYLD_|GIT_CONFIG)/u.test(key),
+			EXECUTION_ENVIRONMENT_KEYS.has(key) || /^(?:LD_|DYLD_|GIT_)/u.test(key),
 	);
 }
 function onlyReadEffects(effects: ReadonlySet<BashEffect>): boolean {
@@ -848,21 +930,6 @@ function gitSubcommandArgument(args: readonly string[]): string | undefined {
 		}
 		return arg;
 	}
-	return undefined;
-}
-function optionValue(
-	args: readonly string[],
-	names: readonly string[],
-): string | undefined {
-	for (let index = 0; index < args.length; index += 1)
-		for (const name of names) {
-			const arg = args[index] ?? "";
-			if (arg === name) return args[index + 1]?.toLowerCase();
-			if (arg.startsWith(`${name}=`))
-				return arg.slice(name.length + 1).toLowerCase();
-			if (name.length === 2 && arg.startsWith(name) && arg.length > 2)
-				return arg.slice(2).toLowerCase();
-		}
 	return undefined;
 }
 function hasOption(args: readonly string[], names: readonly string[]): boolean {

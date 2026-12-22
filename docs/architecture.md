@@ -202,6 +202,11 @@ unknown PATH executable it may iteratively request validated direct-argv help or
 version probes under the one overall audit timeout. There are no execution
 routes or sandbox backends.
 
+A command counts as a read only when its options do too. `sort -o`, `git diff
+--output` and `rg --pre` write or run something, and an option the policy does
+not know on `curl`, `wget`, `gh api` or a cloud command line leaves the command
+unresolved. Redirects to `/dev/null` or another stream are not writes.
+
 A `git` subcommand is classified by what it does, and the workspace boundary is
 drawn by whichever path the command names: `git -C <path> commit` and
 `git init <path>` are both `host-write` when that path leaves the workspace and

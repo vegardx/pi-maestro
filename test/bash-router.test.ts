@@ -106,6 +106,107 @@ describe("deterministic bash effects", () => {
 	});
 });
 
+describe("plan mode", () => {
+	const inPlan = (command: string) =>
+		decideBashPolicy({
+			command,
+			mode: "plan",
+			policy: DEFAULT_EXECUTION_POLICY,
+		}).action;
+
+	it.each([
+		// Quoting that hides a command from a naive reader.
+		'ls "`touch x`"',
+		"ls # don't\ntouch x # '",
+		"ls $'\\'' ; touch x ; echo '",
+		"env -S 'touch x'",
+		// Options that write or run something, on tools that otherwise read.
+		"find . -ok touch x ;",
+		"find . -okdir touch x ;",
+		"fd -Hx touch",
+		"sort -o out in",
+		"sort -uo out in",
+		"sort --outp=out in",
+		"uniq in out",
+		"rg --pre ./run x",
+		"less -o log file",
+		"date -s 2020-01-01",
+		"hostname other",
+		"git diff --output=x",
+		"git diff --outp=x",
+		"git log --ext-diff",
+		"git grep -O./run x",
+		"git grep -lO./run x",
+		"git --exec-path=. status",
+		"git config -l --unset user.name",
+		"GIT_TRACE2_EVENT=trace git status",
+		"git branch new",
+		"git branch -D old",
+		"git tag v1",
+		"git stash",
+		"sed -n 'w out' in",
+		"sed -n 1,5p -i in",
+		"cd / && ls",
+		"curl -sXPOST https://example.com",
+		"curl -sd a=b https://example.com",
+		"curl -so out https://example.com",
+		"curl -K config https://example.com",
+		"wget https://example.com",
+		"wget -qO- --post-data=x https://example.com",
+		"gh api -iX DELETE repos/o/r",
+		"gh api -XDELETE repos/o/r",
+		// A resource named like a read.
+		"kubectl delete pod list",
+		"helm uninstall x --namespace get",
+		"az group delete --name show",
+		"aws ec2 terminate-instances --instance-ids get",
+		"gcloud compute ssh get",
+		"aws logs delete-log-group --log-group-name x",
+		"aws --ca-bundle list ec2 terminate-instances",
+		"aws s3api get-object --bucket b --key k out",
+		"curl -s -w '%output{x}hi' https://example.com",
+		"echo x > file",
+		"ls 2> file",
+		"ls > /dev/nullx",
+	])("refuses %j", (command) => {
+		expect(inPlan(command)).toBe("refuse");
+	});
+
+	it.each([
+		"cat f 2>/dev/null",
+		"ls missing 2>&1",
+		"ls >/dev/null 2>&1",
+		"ls &>/dev/null",
+		"git status 2>&1 | head -5",
+		"cd src && ls",
+		"sed -n 1,5p f",
+		"sed -n '$p' f",
+		"git branch",
+		"git branch -vv --all",
+		"git branch --show-current",
+		"git tag --list",
+		"git stash list",
+		"git worktree list",
+		"git config --get user.name",
+		"git log --oneline # what's new",
+		"date -u +%F",
+		"sort -u in",
+		"uniq -c in",
+		"curl -sSfL https://example.com",
+		"curl -s -o /dev/null -w '%{http_code}' https://example.com",
+		"wget -qO- https://example.com",
+		"gh api repos/o/r --jq .name",
+		"kubectl -n web get pods",
+		"aws ec2 describe-instances",
+		"aws logs describe-log-groups",
+		"az group list",
+		"gcloud run services list",
+		"helm list",
+	])("allows %j", (command) => {
+		expect(inPlan(command)).toBe("allow");
+	});
+});
+
 describe("mode policy", () => {
 	it("refuses recognized writes and code execution in plan", () => {
 		for (const command of ["touch marker", "git commit -m x", "npm test"])

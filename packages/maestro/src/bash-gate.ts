@@ -5,7 +5,7 @@ import {
 	decideBashPolicy,
 } from "./bash-policy.js";
 import type { ExecutionPolicySettings } from "./execution-policy.js";
-import type { Mode, ModeName } from "./mode.js";
+import type { Mode } from "./mode.js";
 
 export type GateDecision =
 	| { readonly kind: "allow"; readonly reason: string }
@@ -21,15 +21,10 @@ export interface GateInput {
 	readonly confirmBash?: boolean;
 }
 
-export function asModeName(mode: Mode): ModeName {
-	if (mode.safeguards === "reduced") return "hack";
-	return mode.cwd === "read" ? "plan" : "auto";
-}
-
 export function gateBash(input: GateInput): GateDecision {
 	const policyInput: BashAssessmentInput = {
 		command: input.command,
-		mode: asModeName(input.mode),
+		mode: input.mode.name,
 		policy: input.policy,
 		...(input.availableTools ? { availableTools: input.availableTools } : {}),
 		...(input.confirmBash ? { confirmBash: true } : {}),

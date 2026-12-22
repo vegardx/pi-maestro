@@ -57,6 +57,10 @@ const WRAPPERS = new Set([
 ]);
 const OPAQUE = new Set(["eval", "xargs", "parallel", "make", "just", "task"]);
 
+/** `>&2`, `>/dev/null`, `>>/dev/null` and `&>/dev/null`, as whole words. */
+const HARMLESS_REDIRECT =
+	/^(?:>&[0-9]|(?:&?>>?|<)[ \t]*\/dev\/null)(?=[\s;|&)]|$)/u;
+
 interface LexResult {
 	words: string[];
 	segments: string[];
@@ -142,12 +146,25 @@ function lex(source: string): LexResult {
 				quote = undefined;
 				continue;
 			}
-			if (quote === '"' && char === "$" && (next === "(" || next === "{")) {
+			if (
+				quote === '"' &&
+				(char === "`" || (char === "$" && (next === "(" || next === "{")))
+			) {
 				features.add("substitution");
 			}
 			word += char;
 			continue;
 		}
+		// A quote inside a comment opens nothing. Lexing it as one would hide
+		// every command on the lines below.
+		if (char === "#" && /^$|\s$/u.test(segment)) {
+			while (index + 1 < source.length && source[index + 1] !== "\n")
+				index += 1;
+			continue;
+		}
+		// `$'…'` has escapes of its own (`\'` does not end it), so where it ends
+		// is not something this lexer knows.
+		if (char === "$" && (next === "'" || next === '"')) parseComplete = false;
 		if (char === "'" || char === '"' || char === "`") {
 			segment += char;
 			quote = char;
@@ -165,6 +182,20 @@ function lex(source: string): LexResult {
 			features.add("redirect");
 			features.add(char === "<" ? "input-redirect" : "output-redirect");
 			operator(char, "redirect", false);
+			continue;
+		}
+		const harmless = HARMLESS_REDIRECT.exec(source.slice(index));
+		if (harmless) {
+			// Output moved to another stream or dropped; nothing is written. The
+			// descriptor number before it belongs to the redirect.
+			if (/^\d$/u.test(word)) {
+				word = "";
+				segment = segment.slice(0, -1);
+			}
+			flushWord();
+			features.add("redirect");
+			segment += " ";
+			index += harmless[0].length - 1;
 			continue;
 		}
 		if (char === "&" && next === "&") {
@@ -270,7 +301,9 @@ function parseSimple(
 			opaque = true;
 		}
 	}
-	if (args.some((arg) => arg === "-exec" || arg === "-execdir")) {
+	if (
+		args.some((arg) => ["-exec", "-execdir", "-ok", "-okdir"].includes(arg))
+	) {
 		features.add("opaque-dispatch");
 		opaque = true;
 	}
@@ -295,9 +328,8 @@ function skipWrapperArguments(
 				index += 1;
 				continue;
 			}
-			if (
-				["-u", "--unset", "-C", "--chdir", "-S", "--split-string"].includes(arg)
-			) {
+			// `-S` holds a whole command line in one word, so it stays unknown.
+			if (["-u", "--unset", "-C", "--chdir"].includes(arg)) {
 				if (words[index + 1] === undefined) return unknown();
 				index += 2;
 				continue;
